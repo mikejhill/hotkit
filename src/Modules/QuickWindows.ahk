@@ -19,7 +19,6 @@
 ;       "launchTimeoutSeconds": 10,
 ;       "placement": { "monitor": "mouse", "at": "mouse", "width": "50%", "height": "50%" },
 ;       "placeOn": "launch"                   // "launch", "show", or "never"
-;       // "size": { "width": 0.5, "height": 0.5 } is deprecated: use placement width/height
 ;     }
 ;   }
 class QuickWindowsModule {
@@ -89,35 +88,29 @@ class QuickWindowsModule {
     ; Pure: the quick window's placement spec. Fields left out come from the
     ; default (half the work area at the mouse); a monitor, position, snap, or
     ; grid drops the default mouse position, and snap or grid the default size.
-    ; The deprecated size fractions become width and height percentages.
     static PlacementFor(def) {
-        if (def.Has("size") && def.Has("placement"))
-            throw ValueError("has both `"size`" and `"placement`"; move size into placement width and height.")
+        if def.Has("size")
+            throw ValueError("`"size`" was removed; use `"placement`": { `"width`": `"40%`", `"height`": `"50%`" } instead.")
         spec := QuickWindow.DefaultPlacement()
-        if def.Has("placement") {
-            p := def["placement"]
-            if !(p is Map)
-                throw ValueError("placement must be an object.")
-            positioned := false
-            for f in ["monitor", "at", "x", "y", "snap", "grid"] {
-                if p.Has(f)
-                    positioned := true
-            }
-            if positioned
-                spec.Delete("monitor"), spec.Delete("at")
-            if (p.Has("snap") || p.Has("grid"))
-                spec.Delete("width"), spec.Delete("height")
-            return WindowPlacement.Validate(WindowPlacement.Merge(spec, p))
+        if !def.Has("placement")
+            return spec
+        p := def["placement"]
+        if !(p is Map)
+            throw ValueError("placement must be an object.")
+        ; The quick window's own alwaysOnTop pins it while managed and unpins it
+        ; on release; a one-time placement flag would fight that.
+        if p.Has("alwaysOnTop")
+            throw ValueError("use the quick window's `"alwaysOnTop`" instead of placement.alwaysOnTop.")
+        positioned := false
+        for f in ["monitor", "at", "x", "y", "snap", "grid"] {
+            if p.Has(f)
+                positioned := true
         }
-        if def.Has("size") {
-            for f in ["width", "height"] {
-                v := MapGet(def["size"], f, 0.5)
-                if !IsNumber(v) || v is String || v <= 0 || v > 1
-                    throw ValueError("size." f " must be a fraction above 0 and at most 1.")
-                spec[f] := WindowPlacement.Percent(v)
-            }
-        }
-        return spec
+        if positioned
+            spec.Delete("monitor"), spec.Delete("at")
+        if (p.Has("snap") || p.Has("grid"))
+            spec.Delete("width"), spec.Delete("height")
+        return WindowPlacement.Validate(WindowPlacement.Merge(spec, p))
     }
 
     ; Pure: substitutes the current mode into the launch command.

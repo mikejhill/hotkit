@@ -380,9 +380,8 @@ optionally floating on top and hidden from the taskbar.
 | `alwaysOnTop` | Keep above other windows |
 | `claimExisting` | Adopt matching windows that were already open |
 | `multipleWindows` | Allow `quickWindow.create` to open more |
-| `placement` | Where the window goes, as in [window-placement.md](window-placement.md#placement). Fields left out come from the default, half the work area centered on the mouse; giving `monitor`, `at`, `x`, `y`, `snap`, or `grid` drops the mouse position, and `snap` or `grid` the default size |
+| `placement` | Where the window goes, as in [window-placement.md](window-placement.md#placement), except `alwaysOnTop`, which is the field above. Fields left out come from the default, half the work area centered on the mouse; giving `monitor`, `at`, `x`, `y`, `snap`, or `grid` drops the mouse position, and `snap` or `grid` the default size |
 | `placeOn` | When to apply `placement`: `"launch"` (default) to windows the quick window opens, `"show"` every time it is shown, or `"never"` |
-| `size` | Deprecated: `{ "width": 0.4 }` is `"placement": { "width": "40%" }` |
 | `modes` | Strings cycled by `quickWindow.cycleMode` |
 
 Quick windows hide by turning fully transparent and click-through rather than minimizing, so showing them again is instant. A hidden window keeps its taskbar button and Alt+Tab entry (unless `toolWindow` is set); activating it from either reveals it.
