@@ -376,8 +376,14 @@ class PlacementModule {
             i--
         }
         PlacementModule.Settle(launched, results)
-        if (layout.activate && placed.Length)
-            PlacementModule.Focus(placed[1])
+        if (layout.activate) {
+            for hwnd in placed {
+                if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized") {
+                    PlacementModule.Focus(hwnd)
+                    break
+                }
+            }
+        }
         if problems.Length
             Toast.ShowToast({ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n"))
         else
@@ -451,7 +457,8 @@ class PlacementModule {
             }
             if !pending
                 break
-            Sleep(250)
+            if (A_Index > 1)
+                Sleep(250)
             for i, rule in rules {
                 if (found[i] || A_TickCount >= deadlines[i])
                     continue
@@ -481,10 +488,7 @@ class PlacementModule {
             for k, v in match
                 spec[k] := v
             pred := WindowMatcher.Predicate(spec)
-            prevHidden := A_DetectHiddenWindows
-            DetectHiddenWindows(!spec["visible"])
-            try list := WinGetList()
-            finally DetectHiddenWindows(prevHidden)
+            list := WinGetList()
         } else {
             pred := ""
             prevMode := A_TitleMatchMode
@@ -494,15 +498,24 @@ class PlacementModule {
         }
         own := DllCall("GetCurrentProcessId")
         out := []
-        for hwnd in list {
-            if exclude.Has(hwnd)
-                continue
-            try {
-                if (WinGetPID("ahk_id " hwnd) = own || PlacementModule.AppCloaked(hwnd))
+        ; Hidden windows only for a match that asks for them ("visible": false).
+        prevHidden := A_DetectHiddenWindows
+        DetectHiddenWindows(pred != "" && !spec["visible"])
+        try {
+            if (pred != "")
+                list := WinGetList()
+            for hwnd in list {
+                if exclude.Has(hwnd)
                     continue
-                if (pred = "" ? DllCall("IsWindowVisible", "ptr", hwnd) && !DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr") : pred(hwnd))
-                    out.Push(hwnd)
+                try {
+                    if (WinGetPID("ahk_id " hwnd) = own || PlacementModule.AppCloaked(hwnd))
+                        continue
+                    if (pred = "" ? DllCall("IsWindowVisible", "ptr", hwnd) && !DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr") : pred(hwnd))
+                        out.Push(hwnd)
+                }
             }
+        } finally {
+            DetectHiddenWindows(prevHidden)
         }
         return out
     }
@@ -557,7 +570,7 @@ class PlacementModule {
         }
         saved[id] := Map("savedAt", FormatTime(, "yyyy-MM-dd HH:mm"), "windows", windows)
         text := JSON.Stringify(saved, { pretty: true }) "`n"
-        tmp := PlacementModule.SavedPath ".tmp"
+        tmp := PlacementModule.SavedPath "." A_TickCount ".tmp"
         FileOpen(tmp, "w", "UTF-8-RAW").Write(text)
         FileMove(tmp, PlacementModule.SavedPath, true)
         PlacementModule.LoadSaved()

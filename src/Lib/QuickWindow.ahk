@@ -158,7 +158,7 @@ class QuickWindow {
         if (this.claimExisting)
             this.AdoptExisting(true)
         for hwnd in this.windows {
-            if (this.placeOn = "show" && !this.IsActive(hwnd))
+            if (this.placeOn = "show" && (this.IsHidden(hwnd) || WinGetMinMax("ahk_id " hwnd) = -1))
                 this.Place(hwnd)
             this.Reveal(hwnd)
         }
