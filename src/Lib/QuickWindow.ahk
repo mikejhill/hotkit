@@ -157,8 +157,11 @@ class QuickWindow {
         this.Clean()
         if (this.claimExisting)
             this.AdoptExisting(true)
-        for hwnd in this.windows
+        for hwnd in this.windows {
+            if (this.placeOn = "show" && !this.IsActive(hwnd))
+                this.Place(hwnd)
             this.Reveal(hwnd)
+        }
     }
 
     Detach() {

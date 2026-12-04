@@ -46,6 +46,8 @@ class Placement_Tests {
         bad('{ "match": "x", "where": 1 }', "unknown field 'where'")
         bad('{ "match": "x", "placement": { "snap": "middle" } }', "test: placement snap")
         bad('{ "match": "x", "placement": "left" }', "placement must be an object")
+        bad('{ "match": "x", "launch": "x", "launchIfMissing": "false" }', "launchIfMissing must be true or false")
+        bad('{ "match": { "title": "(" } }', "not a valid regular expression")
         Assert.Throws(() => PlacementModule.Resolve("x", "test", Map(), Map()), "must be an object")
     }
 
@@ -64,6 +66,12 @@ class Placement_Tests {
         Assert.Equal("explorer.exe shell:AppsFolder\App.Id!App", PlacementModule.LaunchFor("App.Id!App", "C:\x\app.exe"))
         Assert.Equal('"C:\x\app.exe"', PlacementModule.LaunchFor("", "C:\x\app.exe"))
         Assert.Equal("", PlacementModule.LaunchFor("", ""))
+    }
+
+    static Test_SavedPathNeverTheConfig() {
+        Assert.Equal("C:\cfg\layouts.json", PlacementModule.SavedPathFor("C:\cfg\config.json", "C:\cfg"))
+        Assert.Equal("C:\cfg\layouts.saved.json", PlacementModule.SavedPathFor("C:\CFG\Layouts.json", "C:\cfg"))
+        Assert.Equal("C:\cfg\layouts.json", PlacementModule.SavedPathFor("", "C:\cfg"))
     }
 
     static Test_Label() {
@@ -87,6 +95,9 @@ class Placement_Tests {
             Assert.Equal("right", l.entries[2]["placement"]["snap"])
             Assert.True(PlacementModule.LayoutEntries("mine").activate)
             Assert.Throws(() => PlacementModule.LayoutEntries("empty"), "non-empty")
+            PlacementModule.Saved["bad"] := Config.FromText('{ "activate": "false", "windows": [ { "match": "z" } ] }').data
+            Assert.Throws(() => PlacementModule.LayoutEntries("bad"), "activate must be true or false")
+            PlacementModule.Saved.Delete("bad")
             Assert.Throws(() => PlacementModule.LayoutEntries("nope"), "Unknown layout 'nope'")
             Assert.Equal("desk,empty,mine", Placement_Tests.Join(PlacementModule.LayoutIds()))
         } finally {

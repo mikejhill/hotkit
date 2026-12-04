@@ -330,17 +330,24 @@ class WindowPlacement {
                 start := A_TickCount
                 while (WindowPlacement.State(hwnd) != "normal" && A_TickCount - start < 1000)
                     WindowPlacement.Nap(15, old)
+                ; Measure the restored window, but keep the first answer's
+                ; monitor and state: the restore changed what "next" or
+                ; "keep the state" would mean.
                 ctx := WindowPlacement.Context(hwnd)
-                t := WindowPlacement.Resolve(spec, ctx)
+                t := WindowPlacement.Resolve(WindowPlacement.Merge(spec, Map("monitor", t.monitor, "state", t.state)), ctx)
             }
             if (WindowPlacement.State(hwnd) = "normal")
                 WindowPlacement.MoveVisible(hwnd, t, old)
             switch t.state {
                 case "maximized":
                     ; Maximizes on the monitor the window now sits on. Windows has
-                    ; no maximize that leaves focus alone; callers restore focus.
-                    if (WindowPlacement.State(hwnd) != "maximized")
+                    ; no maximize that leaves focus alone, so focus goes back.
+                    if (WindowPlacement.State(hwnd) != "maximized") {
+                        prev := WinExist("A")
                         DllCall("ShowWindow", "ptr", hwnd, "int", 3) ; SW_MAXIMIZE
+                        if (!MapGet(spec, "activate", false) && prev && prev != hwnd && WinExist("ahk_id " prev))
+                            try WinActivate("ahk_id " prev)
+                    }
                 case "minimized":
                     if (WindowPlacement.State(hwnd) != "minimized")
                         DllCall("ShowWindow", "ptr", hwnd, "int", 7) ; SW_SHOWMINNOACTIVE
@@ -355,6 +362,17 @@ class WindowPlacement {
         } finally {
             WindowPlacement.LeaveDpi(old)
         }
+    }
+
+    ; Moves a normal window back to an earlier result of Apply, for apps that
+    ; move their window again just after it opens. Relative fields such as
+    ; "next" or "mouse" are not evaluated again.
+    static Reapply(hwnd, t) {
+        if !IsObject(t) || t.state != "normal" || WindowPlacement.State(hwnd) != "normal"
+            return
+        old := WindowPlacement.EnterPerMonitorDpi()
+        try WindowPlacement.MoveVisible(hwnd, t, old)
+        finally WindowPlacement.LeaveDpi(old)
     }
 
     ; Moves a normal window so its visible bounds are t. A move to a monitor

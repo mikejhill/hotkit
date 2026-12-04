@@ -43,7 +43,7 @@ class PlacementModule {
         dir := ""
         if (cfg.path != "")
             SplitPath(cfg.path, , &dir)
-        PlacementModule.SavedPath := (dir != "" ? dir : Paths.ConfigDir()) "\layouts.json"
+        PlacementModule.SavedPath := PlacementModule.SavedPathFor(cfg.path, dir != "" ? dir : Paths.ConfigDir())
         reg := (id, fn, desc, params) => ActionRegistry.Register(id, fn,
             { module: PlacementModule.Name, description: desc, params: params })
         reg("placement.apply", (ref) => PlacementModule.ApplyRule(ref),
@@ -56,6 +56,12 @@ class PlacementModule {
             "Save the open windows as a layout", "layout id")
         for problem in PlacementModule.Problems()
             Bindings.problems.Push(problem)
+    }
+
+    ; Pure: where saved layouts go; never the config file itself.
+    static SavedPathFor(configPath, dir) {
+        path := dir "\layouts.json"
+        return (configPath != "" && configPath = path) ? dir "\layouts.saved.json" : path
     }
 
     ; Config problems in rules, layouts, and layouts.json, one line each.
@@ -175,11 +181,18 @@ class PlacementModule {
             try WindowMatcher.Validate(out["match"])
             catch as e
                 throw ValueError(where ": " e.Message)
+            if out["match"].Has("title") {
+                try RegExMatch("", out["match"]["title"])
+                catch as e
+                    throw ValueError(where ": match title is not a valid regular expression: " e.Message)
+            }
         } else if !(out["match"] is String) || out["match"] = "" {
             throw ValueError(where ": needs `"match`" (or `"app`" with a match).")
         }
         out["launch"] := get("launch", MapGet(appDef, "run", ""))
-        out["launchIfMissing"] := !!get("launchIfMissing", false)
+        out["launchIfMissing"] := get("launchIfMissing", false)
+        if !WindowPlacement._IsBool(out["launchIfMissing"])
+            throw ValueError(where ": launchIfMissing must be true or false.")
         if (out["launchIfMissing"] && out["launch"] = "")
             throw ValueError(where ": launchIfMissing needs `"launch`" (or `"app`").")
         out["launchTimeoutSeconds"] := get("launchTimeoutSeconds", 15)
@@ -218,7 +231,10 @@ class PlacementModule {
         entries := []
         for i, entry in windows
             entries.Push(PlacementModule.Resolve(entry, where ".windows[" i "]"))
-        return { entries: entries, activate: !!MapGet(layout, "activate", true) }
+        activate := MapGet(layout, "activate", true)
+        if !WindowPlacement._IsBool(activate)
+            throw ValueError(where ": activate must be true or false.")
+        return { entries: entries, activate: activate }
     }
 
     ; Pure: pairs each entry with the first of its candidates (front to back)
@@ -269,22 +285,23 @@ class PlacementModule {
         else
             throw ValueError("Unknown placement rule '" ref "'. Define it under `"placements`".")
         windows := PlacementModule.Find(rule, Map())
-        launched := false
+        launched := Map()
         if (!windows.Length && rule["launchIfMissing"]) {
             hwnd := PlacementModule.LaunchAndWait([rule])[1]
             windows := hwnd ? [hwnd] : []
-            launched := true
+            if hwnd
+                launched[hwnd] := true
         }
         if !windows.Length
             return Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Window Not Found:", PlacementModule.Label(rule))
         if (rule["windows"] = "first")
             windows := [windows[1]]
         spec := rule["placement"]
-        failures := PlacementModule.PlaceAll(windows, spec, launched)
-        if (failures != "")
-            return Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Window Not Placed:", failures)
-        if MapGet(spec, "activate", true) && WindowPlacement.State(windows[1]) != "minimized"
-            try WinActivate("ahk_id " windows[1])
+        results := PlacementModule.PlaceAll(windows, spec, launched)
+        if results.failures.Length
+            return Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Window Not Placed:", PlacementModule.Join(results.failures, "`n"))
+        if MapGet(spec, "activate", true) && results.placed.Length
+            PlacementModule.Focus(results.placed[1])
     }
 
     static PlaceActive(ref) {
@@ -297,8 +314,13 @@ class PlacementModule {
         hwnd := WinExist("A")
         if (!hwnd || PlacementModule.IsShell(hwnd))
             return
-        WindowPlacement.Apply(hwnd, spec)
-        if (MapGet(spec, "activate", true) && WindowPlacement.State(hwnd) != "minimized")
+        if IsObject(WindowPlacement.Apply(hwnd, spec)) && MapGet(spec, "activate", true)
+            PlacementModule.Focus(hwnd)
+    }
+
+    ; Activates a placed window unless it ended minimized or closed.
+    static Focus(hwnd) {
+        if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized")
             try WinActivate("ahk_id " hwnd)
     }
 
@@ -332,82 +354,106 @@ class PlacementModule {
             }
         }
         problems := []
+        placed := []
+        results := Map()
         ; Back to front, each raised on top, so the first entry ends in front.
         i := entries.Length
         while (i >= 1) {
             if targets[i] {
-                spec := WindowPlacement.Merge(Map("zOrder", "top"), entries[i]["placement"])
-                try WindowPlacement.Apply(targets[i], spec)
-                catch as e
+                spec := WindowPlacement.Merge(Map("zOrder", "top"), entries[i]["placement"], Map("activate", false))
+                try {
+                    t := WindowPlacement.Apply(targets[i], spec)
+                    if IsObject(t) {
+                        results[targets[i]] := t
+                        placed.InsertAt(1, targets[i])
+                    }
+                } catch as e {
                     problems.Push(PlacementModule.Label(entries[i]) ": " e.Message)
+                }
             } else {
                 problems.Push(PlacementModule.Label(entries[i]) ": not found")
             }
             i--
         }
-        if launched.Count {
-            Sleep(PlacementModule.SettleMs)
-            for i, hwnd in targets {
-                if (hwnd && launched.Has(hwnd))
-                    try WindowPlacement.Apply(hwnd, entries[i]["placement"])
-            }
-        }
-        if (layout.activate) {
-            for hwnd in targets {
-                if (hwnd && WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized") {
-                    try WinActivate("ahk_id " hwnd)
-                    break
-                }
-            }
-        }
+        PlacementModule.Settle(launched, results)
+        if (layout.activate && placed.Length)
+            PlacementModule.Focus(placed[1])
         if problems.Length
             Toast.ShowToast({ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n"))
         else
             Toast.ShowToast(, "Layout Restored:", id)
     }
 
-    ; Places windows; returns failure text, "" when all were placed.
-    static PlaceAll(windows, spec, launched := false) {
-        failures := []
+    ; Places windows; returns { placed, failures }. Skipped windows (missing
+    ; monitor with fallback "skip") are in neither.
+    static PlaceAll(windows, spec, launched) {
+        placed := [], failures := [], results := Map()
+        noFocus := WindowPlacement.Merge(spec, Map("activate", false))
         for hwnd in windows {
-            try WindowPlacement.Apply(hwnd, spec)
-            catch as e
+            try {
+                t := WindowPlacement.Apply(hwnd, noFocus)
+                if IsObject(t) {
+                    placed.Push(hwnd)
+                    results[hwnd] := t
+                }
+            } catch as e {
                 failures.Push(e.Message)
+            }
         }
-        if launched {
-            Sleep(PlacementModule.SettleMs)
-            for hwnd in windows
-                try WindowPlacement.Apply(hwnd, spec)
-        }
-        return PlacementModule.Join(failures, "`n")
+        PlacementModule.Settle(launched, results)
+        return { placed: placed, failures: failures }
     }
 
-    ; Runs each rule's launch command, then waits for a new window per rule.
-    ; Returns one hwnd (or 0) per rule.
+    ; Waits once, then moves launched windows back to where they were placed:
+    ; apps such as browsers restore their own saved bounds just after opening.
+    static Settle(launched, results) {
+        hasLaunched := false
+        for hwnd in launched {
+            if results.Has(hwnd)
+                hasLaunched := true
+        }
+        if !hasLaunched
+            return
+        Sleep(PlacementModule.SettleMs)
+        for hwnd in launched {
+            if results.Has(hwnd)
+                try WindowPlacement.Reapply(hwnd, results[hwnd])
+        }
+    }
+
+    ; Runs each rule's launch command, then waits for a new window per rule,
+    ; each until its own launchTimeoutSeconds. Returns one hwnd (or 0) per rule.
     static LaunchAndWait(rules, taken := "") {
         taken := IsObject(taken) ? taken : Map()
         before := []
         found := []
-        deadline := 0
+        deadlines := []
         for rule in rules {
             seen := Map()
             for hwnd in PlacementModule.Find(rule, Map())
                 seen[hwnd] := true
             before.Push(seen)
             found.Push(0)
+            deadlines.Push(0)
             try {
                 Run(Paths.Expand(rule["launch"]))
-                deadline := Max(deadline, A_TickCount + rule["launchTimeoutSeconds"] * 1000)
+                deadlines[deadlines.Length] := A_TickCount + rule["launchTimeoutSeconds"] * 1000
             } catch as e {
                 Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Failed to Launch:", PlacementModule.Label(rule) "`n" e.Message)
-                found[found.Length] := -1
             }
         }
-        while (A_TickCount < deadline) {
-            Sleep(250)
+        loop {
             pending := false
             for i, rule in rules {
-                if found[i]
+                if (found[i] || A_TickCount >= deadlines[i])
+                    continue
+                pending := true
+            }
+            if !pending
+                break
+            Sleep(250)
+            for i, rule in rules {
+                if (found[i] || A_TickCount >= deadlines[i])
                     continue
                 for hwnd in PlacementModule.Find(rule, taken) {
                     if !before[i].Has(hwnd) {
@@ -416,15 +462,7 @@ class PlacementModule {
                         break
                     }
                 }
-                if !found[i]
-                    pending := true
             }
-            if !pending
-                break
-        }
-        for i, hwnd in found {
-            if (hwnd = -1)
-                found[i] := 0
         }
         return found
     }
@@ -443,7 +481,10 @@ class PlacementModule {
             for k, v in match
                 spec[k] := v
             pred := WindowMatcher.Predicate(spec)
-            list := WinGetList()
+            prevHidden := A_DetectHiddenWindows
+            DetectHiddenWindows(!spec["visible"])
+            try list := WinGetList()
+            finally DetectHiddenWindows(prevHidden)
         } else {
             pred := ""
             prevMode := A_TitleMatchMode
@@ -459,7 +500,7 @@ class PlacementModule {
             try {
                 if (WinGetPID("ahk_id " hwnd) = own || PlacementModule.AppCloaked(hwnd))
                     continue
-                if (pred = "" ? DllCall("IsWindowVisible", "ptr", hwnd) : pred(hwnd))
+                if (pred = "" ? DllCall("IsWindowVisible", "ptr", hwnd) && !DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr") : pred(hwnd))
                     out.Push(hwnd)
             }
         }
@@ -550,8 +591,7 @@ class PlacementModule {
         placement := WindowPlacement.Describe(win, mon)
         if placement.Has("keepInside")
             placement["keepInside"] := JSON.False
-        if (WinGetExStyle("ahk_id " hwnd) & 0x8)
-            placement["alwaysOnTop"] := JSON.True
+        placement["alwaysOnTop"] := (ex & 0x8) ? JSON.True : JSON.False
         match := Map("exe", WinGetProcessName("ahk_id " hwnd), "class", WinGetClass("ahk_id " hwnd))
         aumid := WindowMatcher.AppUserModelId(hwnd)
         if (aumid != "")
