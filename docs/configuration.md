@@ -216,9 +216,8 @@ object of name to settings, listed in natural order (2 before 10):
 Switching shows a toast, checks the layer in tray › *Layer*, and is remembered
 across restarts (in `state.json` beside `hotkit.log`), so saving the config
 keeps you on the same layer. Starting on a layer other than the default shows
-a toast that says so. Switching to a layer, other than the default, with no
-bindings of its own shows a warning, since only bindings on every layer work
-there. The shortcut overlay lists the active layer's
+a toast that says so, and `hotkit.log` notes a switch to a layer with no
+bindings of its own. The shortcut overlay lists the active layer's
 bindings plus those on every layer; tick *All Layers* to see the rest. Actions:
 `layer.activate`, `layer.next`, `layer.previous`.
 
@@ -256,9 +255,10 @@ While a listed window is active, every shortcut is suspended, layer keys
 included, and a forced `settings.keyboard` lock state is lifted, so the window
 sees CapsLock and the rest as typed. Use it for a remote session whose machine
 runs Hotkit with the same keys: there CapsLock works as the modifier, as if
-you were at that machine. Focusing another window brings everything back, and
-so does minimizing the listed window, even when Windows leaves it the
-foreground window. The tray tooltip says when Hotkit is paused, and
+you were at that machine. Focusing another window brings everything back.
+When a minimized listed window stays the foreground window (nothing else took
+focus), Hotkit stays suspended, since the window still gets the keys, and hands
+focus to the next window so shortcuts come back. The tray tooltip says when Hotkit is paused, and
 `hotkit.log` records each pause and resume. Keep a way out of the window that
 doesn't need Hotkit, such as the client's own shortcut or the mouse.
 

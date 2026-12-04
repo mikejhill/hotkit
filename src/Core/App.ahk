@@ -13,7 +13,7 @@
 ;   --no-plugin-sync       do not regenerate the plugin include stub
 ;   --exit-after <ms>      exit automatically (used by end-to-end tests)
 class App {
-    static Version := "2.1.0"
+    static Version := "2.2.0"
     static Modules := [AppsModule, QuickWindowsModule, PlacementModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
     static Config := ""
     static ConfigPath := ""
@@ -369,29 +369,17 @@ class App {
         if ShortcutOsd.IsOpen()
             ShortcutOsd.Refresh()
         layer := Bindings.layers[name]
-        if App.LayerIsEmpty(name) {
-            Toast.ShowToast({ color: "FFB000", fadeDelay: 5000 }, layer.label, App.EmptyLayerNote())
-            StatusLog.Info("layer: " name " (no shortcuts of its own)")
-            return
-        }
         if (layer.description != "")
             Toast.ShowToast(, layer.label, layer.description)
         else
             Toast.ShowToast(, layer.label)
-        StatusLog.Info("layer: " name)
+        StatusLog.Info("layer: " name (App.LayerIsEmpty(name) ? " (no shortcuts of its own)" : ""))
     }
 
     ; A layer other than the default with no bindings of its own: switching to
-    ; it silently turns off every layer-limited shortcut.
+    ; it turns off every layer-limited shortcut. Noted in the log.
     static LayerIsEmpty(name) => name != Bindings.defaultLayer
         && !Bindings.LayerHasBindings(Bindings.specs, name)
-
-    static EmptyLayerNote() {
-        note := "No shortcuts on this layer; only those for every layer work."
-        if (Bindings.defaultLayer != "")
-            note .= " Switch back to " Bindings.layers[Bindings.defaultLayer].label "."
-        return note
-    }
 
     static _restoredLayer := ""
 
@@ -403,13 +391,9 @@ class App {
         name := Bindings.activeLayer
         if (restored = "" || name != restored || name = Bindings.defaultLayer)
             return ""
-        empty := App.LayerIsEmpty(name)
-        StatusLog.Info("layer restored: " name (empty ? " (no shortcuts of its own)" : ""))
-        options := { fadeDelay: 6000 }
-        if empty
-            options.color := "FFB000"
-        return { options: options, title: Bindings.layers[name].label " Is Still Active",
-            body: empty ? App.EmptyLayerNote() : "Kept from before the restart." }
+        StatusLog.Info("layer restored: " name (App.LayerIsEmpty(name) ? " (no shortcuts of its own)" : ""))
+        return { options: { fadeDelay: 6000 }, title: Bindings.layers[name].label " Is Still Active",
+            body: "Kept from before the restart." }
     }
 
     static StepLayer(step) {
