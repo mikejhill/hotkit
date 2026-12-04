@@ -245,13 +245,17 @@ class Bindings {
             && GetKeyState(modifier.remoteKey) && !RemoteSessions.IsActive()
     }
 
-    ; True when a window listed in the modifier's suspendWhenActive is active.
+    ; True when a window listed in the modifier's suspendWhenActive is active
+    ; (and not minimized, as for settings.suspendWhenActive).
     ; Some windows (anti-keylogging protection) feed scrambled keystrokes to
     ; keyboard hooks, so modifier bindings would fire on random keys there.
     static ModifierSuspended(modifier) {
-        for title in modifier.suspendWhenActive
-            if WinActive(title)
-                return true
+        for title in modifier.suspendWhenActive {
+            try {
+                if SuspendWindows.InUse(title)
+                    return true
+            }
+        }
         return false
     }
 
