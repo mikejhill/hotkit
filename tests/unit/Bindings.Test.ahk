@@ -781,6 +781,26 @@ class Bindings_Tests {
         Assert.Equal("2", Bindings.activeLayer, "a failed switch keeps the layer")
     }
 
+    static Test_DefaultLayerIsRememberedAndSurvivesSwitches() {
+        Bindings_Tests.Load('{ "layers": { "1": {}, "2": { "default": true } } }')
+        Assert.Equal("2", Bindings.defaultLayer)
+        Bindings.SetLayer("1")
+        Assert.Equal("2", Bindings.defaultLayer, "switching layers keeps the default")
+        Bindings.Reset()
+        Assert.Equal("", Bindings.defaultLayer)
+    }
+
+    static Test_LayerHasBindingsCountsOnlyLayerLimitedBindings() {
+        Bindings_Tests.Load('{ "layers": ["1", "2", "3"], "bindings": [',
+            '{ "keys": "F13", "action": "t.a", "layer": "1" },',
+            '{ "keys": "F14", "action": "t.a", "layer": ["1", "3"] },',
+            '{ "keys": "F15", "action": "t.a" } ] }')
+        Assert.True(Bindings.LayerHasBindings(Bindings.specs, "1"))
+        Assert.True(Bindings.LayerHasBindings(Bindings.specs, "3"))
+        Assert.False(Bindings.LayerHasBindings(Bindings.specs, "2"), "every-layer bindings don't count")
+        Assert.False(Bindings.LayerHasBindings([], "1"))
+    }
+
     static Test_StepLayerWraps() {
         order := ["1", "2", "3"]
         Assert.Equal("2", Bindings.StepLayer(order, "1", 1))

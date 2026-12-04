@@ -41,6 +41,8 @@ class Bindings {
     static layers := Bindings._CaseMap()
     static layerOrder := []
     static activeLayer := ""
+    ; The layer active at startup: the one marked "default", else the first.
+    static defaultLayer := ""
     static groups := Bindings._CaseMap()
     static _contexts := Bindings._CaseMap()
     static _registered := []
@@ -94,6 +96,7 @@ class Bindings {
         Bindings.layers := Bindings._CaseMap()
         Bindings.layerOrder := []
         Bindings.activeLayer := ""
+        Bindings.defaultLayer := ""
         Bindings.groups := Bindings._CaseMap()
         Bindings._contexts := Bindings._CaseMap()
         Bindings._sessions := Bindings._CaseMap()
@@ -306,6 +309,19 @@ class Bindings {
         }
         if (Bindings.layerOrder.Length)
             Bindings.activeLayer := defaultName != "" ? defaultName : Bindings.layerOrder[1]
+        Bindings.defaultLayer := Bindings.activeLayer
+    }
+
+    ; Pure: whether any spec is limited to the layer `name` (bindings on every
+    ; layer don't count). A layer without any leaves only those working.
+    static LayerHasBindings(specs, name) {
+        for spec in specs {
+            for layer in spec.layers {
+                if (layer = name)
+                    return true
+            }
+        }
+        return false
     }
 
     ; Pure: "1" -> "Layer 1"; other names are their own label.

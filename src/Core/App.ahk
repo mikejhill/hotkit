@@ -265,7 +265,7 @@ class App {
             Bindings.problems.Push("Couldn't watch for remote session windows, so their clients may take keys first: " e.Message)
         }
         try {
-            SuspendWindows.OnChange := (*) => Tray.RefreshTip()
+            SuspendWindows.OnChange := (*) => (Tray.RefreshTip(), App.LogSuspendChange())
             SuspendWindows.EndPending := () => Bindings.EndPending()
             SuspendWindows.Start(Bindings.suspendWindows, Map(
                 "CapsLock", cfg.Get("settings.keyboard.capsLock", ""),
@@ -313,7 +313,15 @@ class App {
                 StatusLog.Warn("problem: " p)
             }
         }
+        App.AnnounceRestoredLayer()
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
+    }
+
+    static LogSuspendChange() {
+        if SuspendWindows.active
+            StatusLog.Info("shortcuts suspended while this window is active: " SuspendWindows.matched)
+        else
+            StatusLog.Info("shortcuts resumed")
     }
 
     static RegisterCoreActions() {
@@ -352,11 +360,44 @@ class App {
         if ShortcutOsd.IsOpen()
             ShortcutOsd.Refresh()
         layer := Bindings.layers[name]
+        if App.LayerIsEmpty(name) {
+            Toast.ShowToast({ color: "FFB000", fadeDelay: 5000 }, layer.label, App.EmptyLayerNote())
+            StatusLog.Info("layer: " name " (no shortcuts of its own)")
+            return
+        }
         if (layer.description != "")
             Toast.ShowToast(, layer.label, layer.description)
         else
             Toast.ShowToast(, layer.label)
         StatusLog.Info("layer: " name)
+    }
+
+    ; A layer other than the default with no bindings of its own: switching to
+    ; it silently turns off every layer-limited shortcut.
+    static LayerIsEmpty(name) => name != Bindings.defaultLayer
+        && !Bindings.LayerHasBindings(Bindings.specs, name)
+
+    static EmptyLayerNote() {
+        note := "No shortcuts on this layer; only those for every layer work."
+        if (Bindings.defaultLayer != "")
+            note .= " Switch back to " Bindings.layers[Bindings.defaultLayer].label "."
+        return note
+    }
+
+    ; After a restart on a layer other than the default, says so: the layer is
+    ; remembered, so a restart alone doesn't bring the default back.
+    static AnnounceRestoredLayer() {
+        name := Bindings.activeLayer
+        if (name = "" || name = Bindings.defaultLayer)
+            return
+        layer := Bindings.layers[name]
+        empty := App.LayerIsEmpty(name)
+        options := { fadeDelay: 6000 }
+        if empty
+            options.color := "FFB000"
+        Toast.ShowToast(options, layer.label " Is Still Active",
+            empty ? App.EmptyLayerNote() : "Kept from before the restart.")
+        StatusLog.Info("layer restored: " name (empty ? " (no shortcuts of its own)" : ""))
     }
 
     static StepLayer(step) {

@@ -73,10 +73,18 @@ class SuspendWindows {
         SuspendWindows.Update()
     }
 
+    ; The WinTitle that matched the active window (for the log).
+    static matched := ""
+
+    ; A minimized window can stay the foreground window (nothing else took
+    ; focus), but it isn't in use, so it doesn't suspend anything.
     static Matches() {
         for title in SuspendWindows.titles {
-            if WinActive(title)
+            hwnd := WinActive(title)
+            if (hwnd && WinGetMinMax(hwnd) != -1) {
+                SuspendWindows.matched := title
                 return true
+            }
         }
         return false
     }
