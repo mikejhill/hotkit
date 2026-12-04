@@ -439,24 +439,6 @@
             "type": "number",
             "exclusiveMinimum": 0
           },
-          "size": {
-            "type": "object",
-            "properties": {
-              "width": {
-                "type": "number",
-                "exclusiveMinimum": 0,
-                "maximum": 1
-              },
-              "height": {
-                "type": "number",
-                "exclusiveMinimum": 0,
-                "maximum": 1
-              }
-            },
-            "additionalProperties": false,
-            "deprecated": true,
-            "description": "Deprecated: use placement width and height."
-          },
           "placement": {
             "$ref": "#/$defs/placement",
             "description": "Where new windows go. Default: half the work area, centered on the mouse."

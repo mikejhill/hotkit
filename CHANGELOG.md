@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-03
+
+### Removed
+- **Breaking:** quick window `size`. Use `placement` instead: `"size": { "width": 0.4, "height": 0.5 }` becomes `"placement": { "width": "40%", "height": "50%" }`. A config that still has `size` lists it as a config problem.
+
 ## [1.25.0] - 2026-12-03
 
 ### Added

@@ -123,13 +123,9 @@ class Placement_Tests {
         Assert.Equal("50%", spec["width"])
     }
 
-    static Test_QuickWindowSizeBecomesPercentages() {
-        spec := QuickWindowsModule.PlacementFor(Config.FromText('{ "size": { "width": 0.4 } }').data)
-        Assert.Equal("40%", spec["width"])
-        Assert.Equal("50%", spec["height"])
-        Assert.Equal("mouse", spec["monitor"])
-        Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "size": { "width": 2 } }').data), "size.width")
-        Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "size": {}, "placement": {} }').data), "both")
+    static Test_QuickWindowSizeIsRemoved() {
+        Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "size": { "width": 0.4 } }').data), "was removed")
+        Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "alwaysOnTop": true } }').data), "quick window's")
     }
 
     static Test_QuickWindowPlacementFillsDefaults() {
