@@ -91,7 +91,28 @@ class SuspendWindows {
         return 0
     }
 
+    ; Set while Update runs: actions run on entry may take long enough for the
+    ; poll or a foreground event to call it again; that call waits its turn.
+    static _updating := false
+    static _again := false
+
     static Update() {
+        if SuspendWindows._updating {
+            SuspendWindows._again := true
+            return
+        }
+        SuspendWindows._updating := true
+        try {
+            loop {
+                SuspendWindows._again := false
+                SuspendWindows._Update()
+            } until !SuspendWindows._again
+        } finally {
+            SuspendWindows._updating := false
+        }
+    }
+
+    static _Update() {
         want := false, hwnd := 0
         try {
             hwnd := SuspendWindows.Matches()
@@ -120,12 +141,14 @@ class SuspendWindows {
         now := DllCall("GetTickCount64", "int64")
         if (hwnd = SuspendWindows._handedOff && now - SuspendWindows._handedAt < 2000)
             return
-        SuspendWindows._handedOff := hwnd
-        SuspendWindows._handedAt := now
         next := SuspendWindows.NextWindow(hwnd)
-        ; The user may have moved focus during the scan.
+        ; The user may have moved focus, or the next window minimized, during the scan.
         if (WinExist("A") != hwnd || WinGetMinMax(hwnd) != -1)
             return
+        if (next && WinGetMinMax(next) = -1)
+            return
+        SuspendWindows._handedOff := hwnd
+        SuspendWindows._handedAt := now
         WinActivate(next ? "ahk_id " next : "ahk_class Shell_TrayWnd")
         ; Resume now rather than at the next poll.
         SetTimer(() => SuspendWindows.Update(), -50)  ; own timer: _poll keeps its period
