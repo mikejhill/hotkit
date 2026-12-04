@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-03
+
 ### Added
 - Window placement: put a window on a monitor (by number, primary, the mouse's, the active window's, next, or previous), at a size and position in pixels or percentages of the work area or screen, relative to a corner, the center, or the mouse, in a snap zone (halves, quarters, thirds) or grid cell with optional margins, maximized or minimized, always on top, and in front or behind. Placement handles missing monitors, mixed display scaling, and the invisible window frame. See [docs/window-placement.md](docs/window-placement.md).
 - `placements` rules and the `placement.apply` action place a matching window, optionally launching it first (`launchIfMissing`). `window.place` places the active window.
