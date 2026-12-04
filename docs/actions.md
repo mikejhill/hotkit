@@ -115,6 +115,15 @@ pass `args` as a JSON array in the order listed under **Arguments**
 | `quickWindow.showAll` | quick window id | Reveal all of a quick window's windows |
 | `quickWindow.toggle` | quick window id | Show or hide a quick window (launches if needed) |
 
+## windowPlacement
+
+| Action | Arguments | Description |
+| --- | --- | --- |
+| `layout.restore` | layout id | Restore a window layout |
+| `layout.save` | layout id | Save the open windows as a layout |
+| `placement.apply` | rule id or rule object | Place a rule's windows, launching them if the rule allows |
+| `window.place` | placement object or rule id | Place the active window |
+
 ## windows
 
 | Action | Arguments | Description |

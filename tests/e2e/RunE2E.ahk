@@ -169,7 +169,7 @@ class E2E_Tests {
         E2E_Tests.Press(">^>!F16")
         Assert.True(WinWait(win, , 10), "overlay did not open")
         total := ListViewGetContent("Count", "SysListView321", win)
-        Assert.Equal(17, Integer(total), "one row per binding on the active layer or every layer")
+        Assert.Equal(21, Integer(total), "one row per binding on the active layer or every layer")
         ControlSetText("gesture", "Edit1", win)
         Sleep(300)
         Assert.Equal(1, Integer(ListViewGetContent("Count", "SysListView321", win)), "filter narrows rows")
@@ -397,6 +397,64 @@ class E2E_Tests {
     }
 
     ; Visible top-level windows front to back, for failure messages.
+    ; Placement actions move fixture windows into snap zones of their monitor,
+    ; a layout restores several and stacks them in list order, and a save
+    ; writes layouts.json without touching config.json.
+    static Test_05f_WindowPlacement() {
+        a := "hotkit-e2e-win A", b := "hotkit-e2e-win B", other := "hotkit-e2e-other"
+        if (!WinExist(a) || !WinExist(b) || !WinExist(other)) {
+            Run('"' A_AhkPath '" "' A_ScriptDir 'ixture\Windows.ahk"', , , &pid)
+            E2E_Tests.WindowsPid := pid
+        }
+        for title in [a, b, other]
+            Assert.True(WinWait(title, , 10), title " did not open")
+        hwndA := WinExist(a), hwndB := WinExist(b), hwndO := WinExist(other)
+        expect(hwnd, snap) {
+            old := WindowPlacement.EnterPerMonitorDpi()
+            try {
+                t := WindowPlacement.Resolve(Map("snap", snap), WindowPlacement.Context(hwnd))
+                r := WindowPlacement.VisibleRect(hwnd)
+            } finally {
+                WindowPlacement.LeaveDpi(old)
+            }
+            return { want: t.x "," t.y " " t.width "x" t.height, got: r.x "," r.y " " r.width "x" r.height }
+        }
+        WinActivate(hwndO)
+        WinWaitActive(hwndO, , 5)
+        Sleep(300)
+        E2E_Tests.Press(">^>!F21")
+        Sleep(800)
+        r := expect(hwndO, "left")
+        Assert.Equal(r.want, r.got, "window.place should snap the active window left")
+
+        E2E_Tests.Press(">^>!F22")
+        Sleep(800)
+        r := expect(hwndA, "right")
+        Assert.Equal(r.want, r.got, "placement.apply should snap its window right")
+        Assert.Equal(hwndA, WinExist("A"), "placement.apply should focus the window")
+
+        E2E_Tests.Press(">^>!F23")
+        Sleep(1500)
+        r := expect(hwndB, "topLeft")
+        Assert.Equal(r.want, r.got, "layout entry 1 should be top left")
+        r := expect(hwndA, "bottomRight")
+        Assert.Equal(r.want, r.got, "layout entry 2 should be bottom right")
+        Assert.Equal(hwndB, WinExist("A"), "the layout's first window should be focused")
+        order := E2E_Tests.StackOrder([hwndA, hwndB, hwndO])
+        Assert.True(InStr(order, "B") < InStr(order, "A"), "the first entry should be in front: " order)
+
+        saved := E2E_Tests.Dir "\layouts.json"
+        E2E_Tests.Press(">^>!F24")
+        deadline := A_TickCount + 10000
+        while (!FileExist(saved) && A_TickCount < deadline)
+            Sleep(200)
+        Assert.True(FileExist(saved), "layout.save should write layouts.json")
+        text := E2E_Tests.ReadShared(saved)
+        Assert.Contains(text, '"e2eSaved"')
+        Assert.Contains(text, other)
+        Assert.Equal(1, E2E_Tests.Count("ready"), "saving a layout must not restart Hotkit")
+    }
+
     static DescribeStack() {
         out := ""
         for hwnd in WinGetList() {
@@ -500,6 +558,8 @@ class E2E_Tests {
 
 #Include %A_ScriptDir%\..\..\src\Lib\HotkeyText.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\WindowUtil.ahk
+#Include %A_ScriptDir%\..\..\src\Core\Config.ahk
+#Include %A_ScriptDir%\..\..\src\Lib\WindowPlacement.ahk
 
 OnExit((*) => E2E_Tests.Cleanup())
 TestRunner.Add(E2E_Tests)

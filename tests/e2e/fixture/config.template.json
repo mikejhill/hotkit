@@ -7,6 +7,10 @@
   "apps": { "e2ewin": { "name": "E2E window", "run": "does-not-exist.exe", "match": "^hotkit-e2e-win " } },
   "quickWindows": { "qw": { "exe": "AutoHotkey64.exe", "launch": "\"{{AHK}}\" \"{{FIXTURE}}\\ShowQw.ahk\"",
     "match": { "title": "^hotkit-e2e-qw$", "visible": true }, "claimExisting": true } },
+  "placements": { "e2eRight": { "match": { "title": "^hotkit-e2e-win A$" }, "placement": { "snap": "right" } } },
+  "layouts": { "e2e": { "windows": [
+    { "match": { "title": "^hotkit-e2e-win B$" }, "placement": { "snap": "topLeft" } },
+    { "rule": "e2eRight", "placement": { "snap": "bottomRight" } } ] } },
   "bindings": [
     { "keys": ">^>!F20", "action": "probe.mark", "args": ["simple"] },
     { "keys": ">^>!F19", "action": "probe.mark", "args": ["grouped"], "group": "g" },
@@ -28,7 +32,11 @@
     { "keys": ">^>!F5", "action": "probe.mark", "args": ["layer1"], "layer": "1" },
     { "keys": ">^>!F5", "action": "probe.mark", "args": ["layer2"], "layer": "2" },
     { "keys": ">^>!F4", "action": "layer.activate", "args": ["2"] },
-    { "keys": ">^>!F3", "action": "layer.activate", "args": ["1"] }
+    { "keys": ">^>!F3", "action": "layer.activate", "args": ["1"] },
+    { "keys": ">^>!F21", "action": "window.place", "args": [{ "snap": "left" }] },
+    { "keys": ">^>!F22", "action": "placement.apply", "args": ["e2eRight"] },
+    { "keys": ">^>!F23", "action": "layout.restore", "args": ["e2e"] },
+    { "keys": ">^>!F24", "action": "layout.save", "args": ["e2eSaved"] }
     {{EXTRA}}
   ]
 }

@@ -29,6 +29,7 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\..\..\src\Ui\ShortcutOsd.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Apps.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\QuickWindows.ahk
+#Include %A_ScriptDir%\..\..\src\Modules\Placement.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Windows.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Desktop.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Display.ahk
@@ -48,11 +49,13 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\Modules.Test.ahk
 #Include %A_ScriptDir%\Paths.Test.ahk
 #Include %A_ScriptDir%\Plugins.Test.ahk
+#Include %A_ScriptDir%\Placement.Test.ahk
 #Include %A_ScriptDir%\Power.Test.ahk
 #Include %A_ScriptDir%\Schedules.Test.ahk
 #Include %A_ScriptDir%\StatusLog.Test.ahk
 #Include %A_ScriptDir%\Tray.Test.ahk
 #Include %A_ScriptDir%\Updates.Test.ahk
 #Include %A_ScriptDir%\WindowMatcher.Test.ahk
+#Include %A_ScriptDir%\WindowPlacement.Test.ahk
 
 TestRunner.Run()

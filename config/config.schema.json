@@ -20,10 +20,28 @@
           "type": "object",
           "description": "Look for new hotkit releases on GitHub and install them into the git checkout hotkit runs from.",
           "properties": {
-            "check": { "type": "boolean", "description": "Look for new releases (default true)." },
-            "apply": { "enum": ["manual", "auto"], "description": "manual (default): offer tray › Update to vX.Y.Z. auto: install and reload once you're idle." },
-            "intervalHours": { "type": "number", "minimum": 1, "maximum": 720, "description": "Hours between checks (default 6, at most 720)." },
-            "repository": { "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$", "description": "GitHub owner/name to follow (default mikejhill/hotkit)." }
+            "check": {
+              "type": "boolean",
+              "description": "Look for new releases (default true)."
+            },
+            "apply": {
+              "enum": [
+                "manual",
+                "auto"
+              ],
+              "description": "manual (default): offer tray › Update to vX.Y.Z. auto: install and reload once you're idle."
+            },
+            "intervalHours": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 720,
+              "description": "Hours between checks (default 6, at most 720)."
+            },
+            "repository": {
+              "type": "string",
+              "pattern": "^[\\w.-]+/[\\w.-]+$",
+              "description": "GitHub owner/name to follow (default mikejhill/hotkit)."
+            }
           },
           "additionalProperties": false
         },
@@ -33,14 +51,26 @@
         },
         "suspendWhenActive": {
           "oneOf": [
-            { "type": "string", "minLength": 1 },
-            { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           ],
           "description": "WinTitle(s) that get the keyboard to themselves: while one is active, every shortcut (layer keys included) is suspended and a forced capsLock/numLock state is lifted, so the window sees those keys as typed."
         },
         "remoteWindows": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "description": "WinTitles of remote session clients (Remote Desktop, virtual desktop viewers). There hotkit keeps its hook ahead of the client's, passes held modifiers on as their remoteKey, and keys no local binding takes reach the remote machine."
         },
         "debug": {
@@ -423,13 +453,61 @@
                 "maximum": 1
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "deprecated": true,
+            "description": "Deprecated: use placement width and height."
+          },
+          "placement": {
+            "$ref": "#/$defs/placement",
+            "description": "Where new windows go. Default: half the work area, centered on the mouse."
+          },
+          "placeOn": {
+            "enum": [
+              "launch",
+              "show",
+              "never"
+            ],
+            "description": "When to apply placement: to windows it opens (default), every time it is shown, or never."
           },
           "modes": {
             "type": "array",
             "description": "Values substituted for {mode} in launch; cycled by quickWindow.cycleMode.",
             "items": {
               "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "placements": {
+      "type": "object",
+      "description": "Window placement rules used by placement.apply, window.place, and layouts.",
+      "additionalProperties": {
+        "$ref": "#/$defs/placementRule"
+      }
+    },
+    "layouts": {
+      "type": "object",
+      "description": "Window layouts restored by layout.restore; list order is front-to-back.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "windows"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "activate": {
+            "type": "boolean",
+            "description": "Focus the first window afterwards (default true)."
+          },
+          "windows": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/layoutEntry"
             }
           }
         },
@@ -972,6 +1050,305 @@
           }
         ]
       }
+    },
+    "placement": {
+      "type": "object",
+      "description": "Where and how to place a window. Omitted fields keep the window's current value. See docs/window-placement.md.",
+      "properties": {
+        "monitor": {
+          "description": "Monitor number (1, 2, ...), or primary, mouse, active (the active window's), window (its own), next, or previous.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "enum": [
+                "primary",
+                "mouse",
+                "active",
+                "window",
+                "next",
+                "previous"
+              ]
+            }
+          ]
+        },
+        "fallback": {
+          "enum": [
+            "primary",
+            "skip"
+          ],
+          "description": "When the monitor doesn't exist: use the primary monitor (default) or leave the window alone."
+        },
+        "area": {
+          "enum": [
+            "work",
+            "monitor"
+          ],
+          "description": "work (default) excludes the taskbar; monitor is the whole screen."
+        },
+        "snap": {
+          "enum": [
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "topLeft",
+            "topRight",
+            "bottomLeft",
+            "bottomRight",
+            "leftThird",
+            "centerThird",
+            "rightThird",
+            "leftTwoThirds",
+            "rightTwoThirds",
+            "full",
+            "center"
+          ],
+          "description": "A zone of the area; center keeps the size and centers the window."
+        },
+        "grid": {
+          "type": "object",
+          "description": "A cell span of a grid over the area; numbers start at 1.",
+          "required": [
+            "columns",
+            "rows"
+          ],
+          "properties": {
+            "columns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "row": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "columnSpan": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "rowSpan": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "margin": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Gap in logical pixels around a snap or grid zone."
+        },
+        "width": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
+            }
+          ],
+          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+        },
+        "height": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
+            }
+          ],
+          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+        },
+        "at": {
+          "enum": [
+            "topLeft",
+            "top",
+            "topRight",
+            "left",
+            "center",
+            "right",
+            "bottomLeft",
+            "bottom",
+            "bottomRight",
+            "mouse"
+          ],
+          "description": "Point of the area (or the mouse) that x and y offset from."
+        },
+        "anchor": {
+          "enum": [
+            "topLeft",
+            "top",
+            "topRight",
+            "left",
+            "center",
+            "right",
+            "bottomLeft",
+            "bottom",
+            "bottomRight"
+          ],
+          "description": "Point of the window placed on at. Default: the same as at, or center for mouse."
+        },
+        "x": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
+            }
+          ],
+          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+        },
+        "y": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
+            }
+          ],
+          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+        },
+        "keepInside": {
+          "type": "boolean",
+          "description": "Shrink and move the window to fit the area (default true)."
+        },
+        "state": {
+          "enum": [
+            "normal",
+            "maximized",
+            "minimized"
+          ]
+        },
+        "alwaysOnTop": {
+          "type": "boolean"
+        },
+        "zOrder": {
+          "enum": [
+            "top",
+            "bottom"
+          ]
+        },
+        "activate": {
+          "type": "boolean",
+          "description": "Focus the window afterwards (default true for placement.apply and window.place; layouts use their own activate)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "placementRule": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "match": {
+          "description": "Window matcher object, or a WinTitle string (RegEx title mode).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/windowMatch"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "app": {
+          "type": "string",
+          "description": "An apps id whose match and run are used when match or launch is left out."
+        },
+        "launch": {
+          "type": "string",
+          "description": "Command that opens the window."
+        },
+        "launchIfMissing": {
+          "type": "boolean",
+          "description": "Run launch when no matching window exists (default false)."
+        },
+        "launchTimeoutSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "windows": {
+          "enum": [
+            "first",
+            "all"
+          ],
+          "description": "Place the most recently used match (default) or all of them."
+        },
+        "placement": {
+          "$ref": "#/$defs/placement"
+        }
+      },
+      "additionalProperties": false
+    },
+    "layoutEntry": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "A placements id; other fields override it."
+        },
+        "description": {
+          "type": "string"
+        },
+        "match": {
+          "description": "Window matcher object, or a WinTitle string (RegEx title mode).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/windowMatch"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "app": {
+          "type": "string",
+          "description": "An apps id whose match and run are used when match or launch is left out."
+        },
+        "launch": {
+          "type": "string",
+          "description": "Command that opens the window."
+        },
+        "launchIfMissing": {
+          "type": "boolean",
+          "description": "Run launch when no matching window exists (default false)."
+        },
+        "launchTimeoutSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "windows": {
+          "enum": [
+            "first",
+            "all"
+          ],
+          "description": "Place the most recently used match (default) or all of them."
+        },
+        "placement": {
+          "$ref": "#/$defs/placement"
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

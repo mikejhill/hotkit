@@ -1,0 +1,630 @@
+#Requires AutoHotkey v2.0
+
+#Include %A_LineFile%\..\..\Lib\WindowPlacement.ahk
+#Include %A_LineFile%\..\..\Lib\WindowMatcher.ahk
+#Include %A_LineFile%\..\..\Lib\WindowUtil.ahk
+#Include %A_LineFile%\..\..\Lib\Toast.ahk
+
+; Window placement rules and layouts (see docs/window-placement.md).
+;
+;   "placements": {
+;     "edgeMain": {
+;       "match": { "exe": "msedge.exe" },     // WindowMatcher spec, or a WinTitle string
+;       "app": "edge",                         // optional: match and launch from apps.edge
+;       "launch": "msedge.exe --new-window",
+;       "launchIfMissing": true,
+;       "placement": { "monitor": 1, "state": "maximized" }
+;     }
+;   },
+;   "layouts": {
+;     "desk": { "windows": [ { "rule": "edgeMain" }, { "match": { "exe": "Code.exe" }, "placement": { "snap": "right" } } ] }
+;   }
+;
+; Layouts saved with layout.save go to layouts.json next to config.json, so a
+; save never rewrites config.json or restarts Hotkit.
+class PlacementModule {
+    static Name := "windowPlacement"
+    static RuleKeys := ["description", "match", "app", "launch", "launchIfMissing", "launchTimeoutSeconds", "windows", "placement"]
+    static LayoutKeys := ["description", "windows", "activate", "savedAt"]
+    static Rules := Map()
+    static Layouts := Map()
+    static Saved := Map()
+    static Apps := Map()
+    static SavedPath := ""
+    static LayoutMenu := ""
+    ; How long to wait before checking a launched window again: apps such as
+    ; browsers restore their own saved bounds just after the window appears.
+    static SettleMs := 1000
+
+    static Register(cfg) {
+        PlacementModule.Rules := cfg.Section("placements")
+        PlacementModule.Layouts := cfg.Section("layouts")
+        PlacementModule.Apps := cfg.Section("apps")
+        dir := ""
+        if (cfg.path != "")
+            SplitPath(cfg.path, , &dir)
+        PlacementModule.SavedPath := PlacementModule.SavedPathFor(cfg.path, dir != "" ? dir : Paths.ConfigDir())
+        reg := (id, fn, desc, params) => ActionRegistry.Register(id, fn,
+            { module: PlacementModule.Name, description: desc, params: params })
+        reg("placement.apply", (ref) => PlacementModule.ApplyRule(ref),
+            "Place a rule's windows, launching them if the rule allows", "rule id or rule object")
+        reg("window.place", (ref) => PlacementModule.PlaceActive(ref),
+            "Place the active window", "placement object or rule id")
+        reg("layout.restore", (id) => PlacementModule.Restore(id),
+            "Restore a window layout", "layout id")
+        reg("layout.save", (id) => PlacementModule.Save(id),
+            "Save the open windows as a layout", "layout id")
+        for problem in PlacementModule.Problems()
+            Bindings.problems.Push(problem)
+    }
+
+    ; Pure: where saved layouts go; never the config file itself.
+    static SavedPathFor(configPath, dir) {
+        path := dir "\layouts.json"
+        return (configPath != "" && configPath = path) ? dir "\layouts.saved.json" : path
+    }
+
+    ; Config problems in rules, layouts, and layouts.json, one line each.
+    static Problems() {
+        problems := []
+        for id, rule in PlacementModule.Rules {
+            try PlacementModule.Resolve(rule, "placements." id)
+            catch as e
+                problems.Push(e.Message)
+        }
+        try PlacementModule.LoadSaved()
+        catch as e
+            problems.Push(e.Message)
+        for id, layout in PlacementModule.Layouts {
+            try PlacementModule.LayoutEntries(id)
+            catch as e
+                problems.Push(e.Message)
+        }
+        return problems
+    }
+
+    static LoadSaved() {
+        PlacementModule.Saved := Map()
+        path := PlacementModule.SavedPath
+        if (path = "" || !FileExist(path))
+            return
+        try {
+            data := Config.Parse(FileRead(path, "UTF-8"))
+        } catch as e {
+            throw ValueError("layouts.json: " e.Message)
+        }
+        PlacementModule.Saved := data
+        for id in data {
+            try PlacementModule.LayoutEntries(id)
+            catch as e
+                throw ValueError("layouts.json: " e.Message)
+        }
+    }
+
+    static TrayMenus(cfg) {
+        PlacementModule.LayoutMenu := Menu()
+        PlacementModule.FillLayoutMenu()
+        return [{ label: "Window &Layouts", menu: PlacementModule.LayoutMenu }]
+    }
+
+    static FillLayoutMenu() {
+        m := PlacementModule.LayoutMenu
+        if !IsObject(m)
+            return
+        m.Delete()
+        ids := PlacementModule.LayoutIds()
+        for id in ids
+            m.Add("Restore " PlacementModule.MenuText(id), ActionRegistry.Callback(Map("action", "layout.restore", "args", [id])))
+        if ids.Length
+            m.Add()
+        m.Add("&Save Current Layout…", (*) => PlacementModule.PromptSave())
+    }
+
+    static MenuText(id) => StrReplace(id, "&", "&&")
+
+    ; mutate: off (shows an input dialog)
+    static PromptSave() {
+        result := InputBox("Name for the current window layout:", "Save Window Layout", "w320 h120", "Saved")
+        if (result.Result = "OK" && Trim(result.Value) != "")
+            ActionRegistry.SafeInvoke("layout.save", [Trim(result.Value)])
+    }
+    ; mutate: on
+
+    ; Layout ids from config, then saved ones, without duplicates.
+    static LayoutIds() {
+        ids := []
+        seen := Map()
+        seen.CaseSense := "Off"
+        for source in [PlacementModule.Layouts, PlacementModule.Saved] {
+            for id in source {
+                if !seen.Has(id) {
+                    seen[id] := true
+                    ids.Push(id)
+                }
+            }
+        }
+        return ids
+    }
+
+    ; ---------------- Rules (pure)                  ------------------------------
+
+    ; A rule as used at run time: references resolved, defaults filled, and
+    ; validated. where names the rule in error messages.
+    static Resolve(rule, where, rules := PlacementModule.Rules, apps := PlacementModule.Apps) {
+        if !(rule is Map)
+            throw ValueError(where ": must be an object.")
+        base := Map()
+        if rule.Has("rule") {
+            ref := rule["rule"]
+            if !(ref is String) || !rules.Has(ref)
+                throw ValueError(where ": unknown rule '" ref "'. Define it under `"placements`".")
+            base := rules[ref]
+            if base.Has("rule")
+                throw ValueError("placements." ref ": a rule can't refer to another rule.")
+        }
+        for key in rule {
+            if (key != "rule" && !WindowPlacement._In(PlacementModule.RuleKeys, key))
+                throw ValueError(where ": unknown field '" key "'.")
+        }
+        get := (k, d := "") => rule.Has(k) ? rule[k] : MapGet(base, k, d)
+        out := Map()
+        out.CaseSense := "Off"
+        app := get("app")
+        appDef := Map()
+        if (app != "") {
+            if !apps.Has(app) || !(apps[app] is Map)
+                throw ValueError(where ": unknown app '" app "'. Define it under `"apps`".")
+            appDef := apps[app]
+        }
+        out["match"] := get("match", MapGet(appDef, "match", ""))
+        if (out["match"] is Map) {
+            try WindowMatcher.Validate(out["match"])
+            catch as e
+                throw ValueError(where ": " e.Message)
+            if out["match"].Has("title") {
+                try RegExMatch("", out["match"]["title"])
+                catch as e
+                    throw ValueError(where ": match title is not a valid regular expression: " e.Message)
+            }
+        } else if !(out["match"] is String) || out["match"] = "" {
+            throw ValueError(where ": needs `"match`" (or `"app`" with a match).")
+        }
+        out["launch"] := get("launch", MapGet(appDef, "run", ""))
+        out["launchIfMissing"] := get("launchIfMissing", false)
+        if !WindowPlacement._IsBool(out["launchIfMissing"])
+            throw ValueError(where ": launchIfMissing must be true or false.")
+        if (out["launchIfMissing"] && out["launch"] = "")
+            throw ValueError(where ": launchIfMissing needs `"launch`" (or `"app`").")
+        out["launchTimeoutSeconds"] := get("launchTimeoutSeconds", 15)
+        if !IsNumber(out["launchTimeoutSeconds"]) || out["launchTimeoutSeconds"] <= 0
+            throw ValueError(where ": launchTimeoutSeconds must be a number above 0.")
+        out["windows"] := get("windows", "first")
+        if !(out["windows"] = "first" || out["windows"] = "all")
+            throw ValueError(where ": windows must be first or all.")
+        out["description"] := get("description", "")
+        placement := WindowPlacement.Merge(MapGet(base, "placement", Map()), MapGet(rule, "placement", Map()))
+        if (rule.Has("placement") && !(rule["placement"] is Map)) || (base.Has("placement") && !(base["placement"] is Map))
+            throw ValueError(where ": placement must be an object.")
+        try WindowPlacement.Validate(placement)
+        catch as e
+            throw ValueError(where ": " e.Message)
+        out["placement"] := placement
+        return out
+    }
+
+    ; A layout's entries as resolved rules. Config layouts win over saved ones.
+    static LayoutEntries(id) {
+        source := PlacementModule.Layouts.Has(id) ? "layouts" : PlacementModule.Saved.Has(id) ? "saved" : ""
+        if (source = "")
+            throw ValueError("Unknown layout '" id "'. Define it under `"layouts`" or save one with layout.save.")
+        layout := source = "layouts" ? PlacementModule.Layouts[id] : PlacementModule.Saved[id]
+        where := (source = "layouts" ? "layouts." : "saved layout ") id
+        if !(layout is Map)
+            throw ValueError(where ": must be an object.")
+        for key in layout {
+            if !WindowPlacement._In(PlacementModule.LayoutKeys, key)
+                throw ValueError(where ": unknown field '" key "'.")
+        }
+        windows := MapGet(layout, "windows", "")
+        if !(windows is Array) || !windows.Length
+            throw ValueError(where ": needs a non-empty `"windows`" list.")
+        entries := []
+        for i, entry in windows
+            entries.Push(PlacementModule.Resolve(entry, where ".windows[" i "]"))
+        activate := MapGet(layout, "activate", true)
+        if !WindowPlacement._IsBool(activate)
+            throw ValueError(where ": activate must be true or false.")
+        return { entries: entries, activate: activate }
+    }
+
+    ; Pure: pairs each entry with the first of its candidates (front to back)
+    ; that no earlier entry took. candidates[i] lists entry i's matches.
+    static Assign(candidates) {
+        taken := Map()
+        out := []
+        for list in candidates {
+            pick := 0
+            for hwnd in list {
+                if !taken.Has(hwnd) {
+                    pick := hwnd
+                    taken[hwnd] := true
+                    break
+                }
+            }
+            out.Push(pick)
+        }
+        return out
+    }
+
+    ; Pure: launch command for a saved window. A packaged or PWA window starts
+    ; through its app id; anything else through its executable.
+    static LaunchFor(aumid, path) {
+        if (aumid != "")
+            return "explorer.exe shell:AppsFolder\" aumid
+        return path = "" ? "" : '"' path '"'
+    }
+
+    ; Pure: a short label for a rule in messages.
+    static Label(rule) {
+        if (rule["description"] != "")
+            return rule["description"]
+        m := rule["match"]
+        if (m is Map)
+            return MapGet(m, "exe", "") != "" ? m["exe"] : MapGet(m, "class", "") != "" ? m["class"] : MapGet(m, "title", "window")
+        return m
+    }
+
+    ; ---------------- Actions                       ------------------------------
+    ; mutate: off (finds, launches, and moves live windows)
+
+    static ApplyRule(ref) {
+        if (ref is Map)
+            rule := PlacementModule.Resolve(ref, "placement")
+        else if PlacementModule.Rules.Has(ref)
+            rule := PlacementModule.Resolve(PlacementModule.Rules[ref], "placements." ref)
+        else
+            throw ValueError("Unknown placement rule '" ref "'. Define it under `"placements`".")
+        windows := PlacementModule.Find(rule, Map())
+        launched := Map()
+        if (!windows.Length && rule["launchIfMissing"]) {
+            hwnd := PlacementModule.LaunchAndWait([rule])[1]
+            windows := hwnd ? [hwnd] : []
+            if hwnd
+                launched[hwnd] := true
+        }
+        if !windows.Length
+            return Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Window Not Found:", PlacementModule.Label(rule))
+        if (rule["windows"] = "first")
+            windows := [windows[1]]
+        spec := rule["placement"]
+        results := PlacementModule.PlaceAll(windows, spec, launched)
+        if results.failures.Length
+            return Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Window Not Placed:", PlacementModule.Join(results.failures, "`n"))
+        if MapGet(spec, "activate", true) && results.placed.Length
+            PlacementModule.Focus(results.placed[1])
+    }
+
+    static PlaceActive(ref) {
+        if (ref is Map)
+            spec := WindowPlacement.Validate(ref)
+        else if PlacementModule.Rules.Has(ref)
+            spec := PlacementModule.Resolve(PlacementModule.Rules[ref], "placements." ref)["placement"]
+        else
+            throw ValueError("Unknown placement rule '" ref "'. Define it under `"placements`".")
+        hwnd := WinExist("A")
+        if (!hwnd || PlacementModule.IsShell(hwnd))
+            return
+        if IsObject(WindowPlacement.Apply(hwnd, spec)) && MapGet(spec, "activate", true)
+            PlacementModule.Focus(hwnd)
+    }
+
+    ; Activates a placed window unless it ended minimized or closed.
+    static Focus(hwnd) {
+        if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized")
+            try WinActivate("ahk_id " hwnd)
+    }
+
+    static Restore(id) {
+        layout := PlacementModule.LayoutEntries(id)
+        entries := layout.entries
+        candidates := []
+        for rule in entries
+            candidates.Push(PlacementModule.Find(rule, Map()))
+        targets := PlacementModule.Assign(candidates)
+        missing := []
+        missingIndex := []
+        for i, rule in entries {
+            if (!targets[i] && rule["launchIfMissing"]) {
+                missing.Push(rule)
+                missingIndex.Push(i)
+            }
+        }
+        launched := Map()
+        if missing.Length {
+            taken := Map()
+            for hwnd in targets {
+                if hwnd
+                    taken[hwnd] := true
+            }
+            found := PlacementModule.LaunchAndWait(missing, taken)
+            for j, hwnd in found {
+                targets[missingIndex[j]] := hwnd
+                if hwnd
+                    launched[hwnd] := true
+            }
+        }
+        problems := []
+        placed := []
+        results := Map()
+        ; Back to front, each raised on top, so the first entry ends in front.
+        i := entries.Length
+        while (i >= 1) {
+            if targets[i] {
+                spec := WindowPlacement.Merge(Map("zOrder", "top"), entries[i]["placement"], Map("activate", false))
+                try {
+                    t := WindowPlacement.Apply(targets[i], spec)
+                    if IsObject(t) {
+                        results[targets[i]] := t
+                        placed.InsertAt(1, targets[i])
+                    }
+                } catch as e {
+                    problems.Push(PlacementModule.Label(entries[i]) ": " e.Message)
+                }
+            } else {
+                problems.Push(PlacementModule.Label(entries[i]) ": not found")
+            }
+            i--
+        }
+        PlacementModule.Settle(launched, results)
+        if (layout.activate) {
+            for hwnd in placed {
+                if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized") {
+                    PlacementModule.Focus(hwnd)
+                    break
+                }
+            }
+        }
+        if problems.Length
+            Toast.ShowToast({ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n"))
+        else
+            Toast.ShowToast(, "Layout Restored:", id)
+    }
+
+    ; Places windows; returns { placed, failures }. Skipped windows (missing
+    ; monitor with fallback "skip") are in neither.
+    static PlaceAll(windows, spec, launched) {
+        placed := [], failures := [], results := Map()
+        noFocus := WindowPlacement.Merge(spec, Map("activate", false))
+        for hwnd in windows {
+            try {
+                t := WindowPlacement.Apply(hwnd, noFocus)
+                if IsObject(t) {
+                    placed.Push(hwnd)
+                    results[hwnd] := t
+                }
+            } catch as e {
+                failures.Push(e.Message)
+            }
+        }
+        PlacementModule.Settle(launched, results)
+        return { placed: placed, failures: failures }
+    }
+
+    ; Waits once, then moves launched windows back to where they were placed:
+    ; apps such as browsers restore their own saved bounds just after opening.
+    static Settle(launched, results) {
+        hasLaunched := false
+        for hwnd in launched {
+            if results.Has(hwnd)
+                hasLaunched := true
+        }
+        if !hasLaunched
+            return
+        Sleep(PlacementModule.SettleMs)
+        for hwnd in launched {
+            if results.Has(hwnd)
+                try WindowPlacement.Reapply(hwnd, results[hwnd])
+        }
+    }
+
+    ; Runs each rule's launch command, then waits for a new window per rule,
+    ; each until its own launchTimeoutSeconds. Returns one hwnd (or 0) per rule.
+    static LaunchAndWait(rules, taken := "") {
+        taken := IsObject(taken) ? taken : Map()
+        before := []
+        found := []
+        deadlines := []
+        for rule in rules {
+            seen := Map()
+            for hwnd in PlacementModule.Find(rule, Map())
+                seen[hwnd] := true
+            before.Push(seen)
+            found.Push(0)
+            deadlines.Push(0)
+            try {
+                Run(Paths.Expand(rule["launch"]))
+                deadlines[deadlines.Length] := A_TickCount + rule["launchTimeoutSeconds"] * 1000
+            } catch as e {
+                Toast.ShowToast({ color: "FF6060", fadeDelay: 5000 }, "Failed to Launch:", PlacementModule.Label(rule) "`n" e.Message)
+            }
+        }
+        loop {
+            pending := false
+            for i, rule in rules {
+                if (found[i] || A_TickCount >= deadlines[i])
+                    continue
+                pending := true
+            }
+            if !pending
+                break
+            if (A_Index > 1)
+                Sleep(250)
+            for i, rule in rules {
+                if (found[i] || A_TickCount >= deadlines[i])
+                    continue
+                for hwnd in PlacementModule.Find(rule, taken) {
+                    if !before[i].Has(hwnd) {
+                        found[i] := hwnd
+                        taken[hwnd] := true
+                        break
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    ; Windows matching a rule, front to back, skipping those in exclude. Only
+    ; visible, unowned windows count unless the match says otherwise, and never
+    ; Hotkit's own or ones an app cloaked (suspended); windows on other virtual
+    ; desktops do count.
+    static Find(rule, exclude) {
+        match := rule["match"]
+        if (match is Map) {
+            spec := Map()
+            spec.CaseSense := "Off"
+            spec["visible"] := true
+            spec["topLevel"] := true
+            for k, v in match
+                spec[k] := v
+            pred := WindowMatcher.Predicate(spec)
+            list := WinGetList()
+        } else {
+            pred := ""
+            prevMode := A_TitleMatchMode
+            SetTitleMatchMode("RegEx")
+            try list := WinGetList(match)
+            finally SetTitleMatchMode(prevMode)
+        }
+        own := DllCall("GetCurrentProcessId")
+        out := []
+        ; Hidden windows only for a match that asks for them ("visible": false).
+        prevHidden := A_DetectHiddenWindows
+        DetectHiddenWindows(pred != "" && !spec["visible"])
+        try {
+            if (pred != "")
+                list := WinGetList()
+            for hwnd in list {
+                if exclude.Has(hwnd)
+                    continue
+                try {
+                    if (WinGetPID("ahk_id " hwnd) = own || PlacementModule.AppCloaked(hwnd))
+                        continue
+                    if (pred = "" ? DllCall("IsWindowVisible", "ptr", hwnd) && !DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr") : pred(hwnd))
+                        out.Push(hwnd)
+                }
+            }
+        } finally {
+            DetectHiddenWindows(prevHidden)
+        }
+        return out
+    }
+
+    ; Cloaked by its app (a suspended UWP frame) rather than by the shell for
+    ; another virtual desktop.
+    static AppCloaked(hwnd) {
+        cloaked := 0
+        if DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 14, "uint*", &cloaked, "uint", 4, "int") != 0
+            return false
+        return cloaked && !(cloaked & 2)
+    }
+
+    static IsShell(hwnd) {
+        cls := ""
+        try cls := WinGetClass("ahk_id " hwnd)
+        return cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd"
+    }
+
+    ; Saves the open app windows on this virtual desktop, front to back.
+    static Save(id) {
+        if (!(id is String) || Trim(id) = "")
+            throw ValueError("layout.save needs a layout name.")
+        if PlacementModule.Layouts.Has(id)
+            throw ValueError("Layout '" id "' is defined in config.json; save under another name.")
+        windows := []
+        old := WindowPlacement.EnterPerMonitorDpi()
+        try {
+            mons := WindowPlacement.Monitors()
+            own := DllCall("GetCurrentProcessId")
+            for hwnd in WinGetList() {
+                try {
+                    entry := PlacementModule.Describe(hwnd, mons, own)
+                    if IsObject(entry)
+                        windows.Push(entry)
+                }
+            }
+        } finally {
+            WindowPlacement.LeaveDpi(old)
+        }
+        if !windows.Length
+            throw ValueError("No windows to save.")
+        saved := Map()
+        if FileExist(PlacementModule.SavedPath) {
+            try saved := JSON.Parse(FileRead(PlacementModule.SavedPath, "UTF-8"))
+            catch as e
+                throw ValueError("layouts.json can't be read, so it was left alone: " e.Message)
+        }
+        for key in saved.Clone() {
+            if (key = id)
+                saved.Delete(key)
+        }
+        saved[id] := Map("savedAt", FormatTime(, "yyyy-MM-dd HH:mm"), "windows", windows)
+        text := JSON.Stringify(saved, { pretty: true }) "`n"
+        tmp := PlacementModule.SavedPath "." A_TickCount ".tmp"
+        FileOpen(tmp, "w", "UTF-8-RAW").Write(text)
+        FileMove(tmp, PlacementModule.SavedPath, true)
+        PlacementModule.LoadSaved()
+        PlacementModule.FillLayoutMenu()
+        Toast.ShowToast(, "Layout Saved:", id " (" windows.Length " windows)")
+    }
+
+    ; A saved-layout entry for hwnd, or "" for windows a layout leaves out:
+    ; Hotkit's own, tool, owned, cloaked, and hidden quick windows.
+    static Describe(hwnd, mons, own) {
+        if !DllCall("IsWindowVisible", "ptr", hwnd) || WinGetPID("ahk_id " hwnd) = own
+            return ""
+        ex := WinGetExStyle("ahk_id " hwnd)
+        if (ex & 0x80) || DllCall("GetWindow", "ptr", hwnd, "uint", 4, "ptr")
+            return ""
+        alpha := WinGetTransparent("ahk_id " hwnd)
+        if ((ex & 0x20) && alpha != "" && alpha = 0)
+            return ""
+        try {
+            if WindowUtil.IsCloaked(hwnd)
+                return ""
+        }
+        if PlacementModule.IsShell(hwnd) || WinGetTitle("ahk_id " hwnd) = ""
+            return ""
+        r := WindowPlacement.VisibleRect(hwnd)
+        state := WindowPlacement.State(hwnd)
+        win := { left: r.x, top: r.y, width: r.width, height: r.height, state: state }
+        mon := WindowPlacement.MonitorByIndex(mons, WindowPlacement.MonitorOfWindow(hwnd, mons))
+        if !IsObject(mon)
+            return ""
+        placement := WindowPlacement.Describe(win, mon)
+        if placement.Has("keepInside")
+            placement["keepInside"] := JSON.False
+        placement["alwaysOnTop"] := (ex & 0x8) ? JSON.True : JSON.False
+        match := Map("exe", WinGetProcessName("ahk_id " hwnd), "class", WinGetClass("ahk_id " hwnd))
+        aumid := WindowMatcher.AppUserModelId(hwnd)
+        if (aumid != "")
+            match["appUserModelId"] := aumid
+        path := ""
+        try path := WinGetProcessPath("ahk_id " hwnd)
+        entry := Map("match", match, "placement", placement, "launchIfMissing", JSON.False)
+        launch := PlacementModule.LaunchFor(aumid, path)
+        if (launch != "")
+            entry["launch"] := launch
+        title := WinGetTitle("ahk_id " hwnd)
+        entry["description"] := StrLen(title) > 80 ? SubStr(title, 1, 79) "…" : title
+        return entry
+    }
+    ; mutate: on
+
+    static Join(list, sep) {
+        s := ""
+        for i, v in list
+            s .= (i = 1 ? "" : sep) v
+        return s
+    }
+}
