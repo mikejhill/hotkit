@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-04
+
 ### Changed
 - Switching to a layer with no bindings of its own shows the usual layer toast again instead of a warning; `hotkit.log` still notes it. A restored layer's toast is never a warning.
 
