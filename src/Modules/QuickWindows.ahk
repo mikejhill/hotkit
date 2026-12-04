@@ -17,7 +17,9 @@
 ;       "claimExisting": true,                // adopt windows that were already open
 ;       "multipleWindows": true,              // allow quickWindow.create for extra windows
 ;       "launchTimeoutSeconds": 10,
-;       "size": { "width": 0.5, "height": 0.5 }   // fraction of the work area
+;       "placement": { "monitor": "mouse", "at": "mouse", "width": "50%", "height": "50%" },
+;       "placeOn": "launch"                   // "launch", "show", or "never"
+;       // "size": { "width": 0.5, "height": 0.5 } is deprecated: use placement width/height
 ;     }
 ;   }
 class QuickWindowsModule {
@@ -66,7 +68,10 @@ class QuickWindowsModule {
         launch := MapGet(def, "launch", "")
         if (exe = "" || launch = "")
             throw ValueError("needs `"exe`" and `"launch`".")
-        size := MapGet(def, "size", Map())
+        placement := QuickWindowsModule.PlacementFor(def)
+        placeOn := MapGet(def, "placeOn", "launch")
+        if !(placeOn = "launch" || placeOn = "show" || placeOn = "never")
+            throw ValueError("placeOn must be launch, show, or never.")
         options := Map(
             "modes", MapGet(def, "modes", []),
             "toolWindow", !!MapGet(def, "toolWindow", false),
@@ -74,11 +79,45 @@ class QuickWindowsModule {
             "claimExisting", !!MapGet(def, "claimExisting", false),
             "multipleWindows", !!MapGet(def, "multipleWindows", false),
             "launchTimeoutSeconds", MapGet(def, "launchTimeoutSeconds", 10),
-            "widthRatio", MapGet(size, "width", 0.5),
-            "heightRatio", MapGet(size, "height", 0.5))
+            "placement", placement,
+            "placeOn", placeOn)
         isTarget := WindowMatcher.Predicate(MapGet(def, "match", Map()))
         launcher := (manager, *) => Run(QuickWindowsModule.LaunchCommand(launch, manager.CurrentMode()))
         return QuickWindow(name, exe, launcher, isTarget, options)
+    }
+
+    ; Pure: the quick window's placement spec. Fields left out come from the
+    ; default (half the work area at the mouse); a monitor, position, snap, or
+    ; grid drops the default mouse position, and snap or grid the default size.
+    ; The deprecated size fractions become width and height percentages.
+    static PlacementFor(def) {
+        if (def.Has("size") && def.Has("placement"))
+            throw ValueError("has both `"size`" and `"placement`"; move size into placement width and height.")
+        spec := QuickWindow.DefaultPlacement()
+        if def.Has("placement") {
+            p := def["placement"]
+            if !(p is Map)
+                throw ValueError("placement must be an object.")
+            positioned := false
+            for f in ["monitor", "at", "x", "y", "snap", "grid"] {
+                if p.Has(f)
+                    positioned := true
+            }
+            if positioned
+                spec.Delete("monitor"), spec.Delete("at")
+            if (p.Has("snap") || p.Has("grid"))
+                spec.Delete("width"), spec.Delete("height")
+            return WindowPlacement.Validate(WindowPlacement.Merge(spec, p))
+        }
+        if def.Has("size") {
+            for f in ["width", "height"] {
+                v := MapGet(def["size"], f, 0.5)
+                if !IsNumber(v) || v is String || v <= 0 || v > 1
+                    throw ValueError("size." f " must be a fraction above 0 and at most 1.")
+                spec[f] := WindowPlacement.Percent(v)
+            }
+        }
+        return spec
     }
 
     ; Pure: substitutes the current mode into the launch command.

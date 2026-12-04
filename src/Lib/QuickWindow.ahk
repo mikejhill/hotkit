@@ -4,6 +4,7 @@
 #Include %A_LineFile%\..\Debugger.ahk
 #Include %A_LineFile%\..\Toast.ahk
 #Include %A_LineFile%\..\FocusHistory.ahk
+#Include %A_LineFile%\..\WindowPlacement.ahk
 
 ; A summonable "quick window": toggle any app window in and out of view with
 ; one key, optionally as a floating always-on-top tool window, with support for
@@ -17,7 +18,8 @@
 ;   qw.Toggle()
 ;
 ; Options (Map): modes, toolWindow, alwaysOnTop, claimExisting, multipleWindows,
-;   launchTimeoutSeconds, widthRatio, heightRatio.
+;   launchTimeoutSeconds, placement (a WindowPlacement spec), placeOn ("launch",
+;   "show", or "never").
 ; Window state is stored in a window property so styles can be restored after a
 ; crash or reload (see Recover()).
 ;
@@ -34,6 +36,9 @@ class QuickWindow {
     static ClickThrough := 0x20
     static Visible := 0x10000000
 
+    ; Half the work area, centered on the mouse and kept on its monitor.
+    static DefaultPlacement() => Map("monitor", "mouse", "at", "mouse", "width", "50%", "height", "50%")
+
     __New(name, exeName, launchWindow, isTarget, options?) {
         options := IsSet(options) ? options : Map()
         this.name := name
@@ -46,8 +51,8 @@ class QuickWindow {
         this.claimExisting := options.Get("claimExisting", false)
         this.multipleWindows := options.Get("multipleWindows", false)
         this.launchTimeoutSeconds := options.Get("launchTimeoutSeconds", 10)
-        this.widthRatio := options.Get("widthRatio", 0.5)
-        this.heightRatio := options.Get("heightRatio", 0.5)
+        this.placement := options.Get("placement", QuickWindow.DefaultPlacement())
+        this.placeOn := options.Get("placeOn", "launch")
         this.modeIndex := 1
         this.windows := []
         this.currentIndex := 0
@@ -112,8 +117,9 @@ class QuickWindow {
                 throw Error("No new " this.name " window appeared within " this.launchTimeoutSeconds " seconds.")
             ; The window may be one the app hid and re-showed, still marked from before.
             this.Claim(newHwnd)
-            this.PositionInitially(newHwnd)
-            this.Activate(this.currentIndex)
+            if (this.placeOn != "never")
+                this.Place(newHwnd)
+            this.Activate(this.currentIndex, false)
         } catch as caughtError {
             if (newHwnd && DllCall("GetPropW", "ptr", newHwnd, "str", this.propertyName, "ptr")) {
                 try this.Restore(newHwnd)
@@ -434,8 +440,11 @@ class QuickWindow {
             WinRestore("ahk_id " hwnd)
     }
 
-    Activate(idx) {
+    ; place: false skips placeOn "show", for a window just placed.
+    Activate(idx, place := true) {
         hwnd := this.windows[idx]
+        if (place && this.placeOn = "show")
+            this.Place(hwnd)
         this.Reveal(hwnd)
         WinActivate("ahk_id " hwnd)
         this.currentIndex := idx
@@ -452,24 +461,10 @@ class QuickWindow {
         }
     }
 
-    PositionInitially(hwnd) {
-        previous := A_CoordModeMouse
-        CoordMode("Mouse", "Screen")
-        MouseGetPos(&mouseX, &mouseY)
-        CoordMode("Mouse", previous)
-        monitor := 1
-        loop MonitorGetCount() {
-            MonitorGetWorkArea(A_Index, &left, &top, &right, &bottom)
-            if (mouseX >= left && mouseX < right && mouseY >= top && mouseY < bottom) {
-                monitor := A_Index
-                break
-            }
-        }
-        MonitorGetWorkArea(monitor, &left, &top, &right, &bottom)
-        width := Round((right - left) * this.widthRatio)
-        height := Round((bottom - top) * this.heightRatio)
-        x := Max(left, Min(Round(mouseX - width / 2), right - width))
-        y := Max(top, Min(Round(mouseY - height / 2), bottom - height))
-        WinMove(x, y, width, height, "ahk_id " hwnd)
+    ; A failed placement leaves the window where it is: showing it matters more.
+    Place(hwnd) {
+        try WindowPlacement.Apply(hwnd, this.placement)
+        catch as caughtError
+            Debugger.Log(this.name ": placement failed: " caughtError.Message)
     }
 }

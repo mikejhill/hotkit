@@ -14,7 +14,7 @@
 ;   --exit-after <ms>      exit automatically (used by end-to-end tests)
 class App {
     static Version := "1.24.0"
-    static Modules := [AppsModule, QuickWindowsModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
+    static Modules := [AppsModule, QuickWindowsModule, PlacementModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
     static Config := ""
     static ConfigPath := ""
     static Mode := "run"

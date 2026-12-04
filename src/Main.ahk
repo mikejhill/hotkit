@@ -45,6 +45,7 @@ for arg in A_Args {
 
 #Include %A_ScriptDir%\Modules\Apps.ahk
 #Include %A_ScriptDir%\Modules\QuickWindows.ahk
+#Include %A_ScriptDir%\Modules\Placement.ahk
 #Include %A_ScriptDir%\Modules\Windows.ahk
 #Include %A_ScriptDir%\Modules\Desktop.ahk
 #Include %A_ScriptDir%\Modules\Display.ahk

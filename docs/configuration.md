@@ -74,6 +74,8 @@ promotion silently do nothing. Pass `--allow-virtualized` to start anyway.
 | `schedules` | Actions run on a cron schedule, at an interval, or on events such as startup, lock, and unlock; see [schedules.md](schedules.md) |
 | `apps` | Apps used by `app.toggle` and `app.launch` |
 | `quickWindows` | Floating windows used by `quickWindow.*` |
+| `placements` | Window placement rules used by `placement.apply`, `window.place`, and layouts; see [window-placement.md](window-placement.md) |
+| `layouts` | Sets of windows restored by `layout.restore`; see [window-placement.md](window-placement.md#layouts) |
 | `modules` | Per-module settings; any module accepts `"enabled": false` |
 | `tray` | Tray icon and extra tray menu items |
 | `plugins` | Settings handed to each plugin, keyed by plugin name |
@@ -362,7 +364,8 @@ optionally floating on top and hidden from the taskbar.
     "claimExisting": false,
     "multipleWindows": true,
     "launchTimeoutSeconds": 10,
-    "size": { "width": 0.4, "height": 0.5 },
+    "placement": { "at": "mouse", "width": "40%", "height": "50%" },
+    "placeOn": "launch",
     "modes": []
   }
 }
@@ -377,7 +380,9 @@ optionally floating on top and hidden from the taskbar.
 | `alwaysOnTop` | Keep above other windows |
 | `claimExisting` | Adopt matching windows that were already open |
 | `multipleWindows` | Allow `quickWindow.create` to open more |
-| `size` | Fraction of the monitor work area |
+| `placement` | Where the window goes, as in [window-placement.md](window-placement.md#placement). Fields left out come from the default, half the work area centered on the mouse; giving `monitor`, `at`, `x`, `y`, `snap`, or `grid` drops the mouse position, and `snap` or `grid` the default size |
+| `placeOn` | When to apply `placement`: `"launch"` (default) to windows the quick window opens, `"show"` every time it is shown, or `"never"` |
+| `size` | Deprecated: `{ "width": 0.4 }` is `"placement": { "width": "40%" }` |
 | `modes` | Strings cycled by `quickWindow.cycleMode` |
 
 Quick windows hide by turning fully transparent and click-through rather than minimizing, so showing them again is instant. A hidden window keeps its taskbar button and Alt+Tab entry (unless `toolWindow` is set); activating it from either reveals it.

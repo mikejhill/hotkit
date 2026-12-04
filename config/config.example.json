@@ -48,7 +48,26 @@
       "alwaysOnTop": true,
       "claimExisting": false,
       "multipleWindows": true,
-      "size": { "width": 0.4, "height": 0.5 }
+      "placement": { "at": "mouse", "width": "40%", "height": "50%" }
+    }
+  },
+
+  // Window placement rules: which window, how to open it, and where it goes.
+  "placements": {
+    "notepadLeft": {
+      "app": "notepad",
+      "launchIfMissing": true,
+      "placement": { "monitor": "primary", "snap": "left" }
+    }
+  },
+
+  // Layouts restore several windows at once. Saved layouts (layout.save) go to layouts.json.
+  "layouts": {
+    "writing": {
+      "windows": [
+        { "rule": "notepadLeft" },
+        { "app": "calculator", "placement": { "monitor": "primary", "snap": "right", "margin": 8 } }
+      ]
     }
   },
 
@@ -74,6 +93,12 @@
     { "modifier": "caps", "keys": "^+]", "action": "window.bringToFront" },
     { "modifier": "caps", "keys": "S", "action": "quickWindow.toggle", "args": ["scratchpad"], "description": "Scratchpad" },
     { "modifier": "caps", "keys": "<^S", "action": "quickWindow.create", "args": ["scratchpad"], "description": "New Scratchpad" },
+    { "modifier": "caps", "keys": "Left", "action": "window.place", "args": [{ "snap": "left" }], "description": "Snap Window Left" },
+    { "modifier": "caps", "keys": "Right", "action": "window.place", "args": [{ "snap": "right" }], "description": "Snap Window Right" },
+    { "modifier": "caps", "keys": "Up", "action": "window.place", "args": [{ "state": "maximized" }], "description": "Maximize Window" },
+    { "modifier": "caps", "keys": "+Right", "action": "window.place", "args": [{ "monitor": "next" }], "description": "Move Window to Next Monitor" },
+    { "modifier": "caps", "keys": "L", "action": "layout.restore", "args": ["writing"], "description": "Restore Writing Layout" },
+    { "modifier": "caps", "keys": "+L", "action": "layout.save", "args": ["saved"], "description": "Save Window Layout" },
 
     { "keys": ">^>!PgUp", "action": "brightness.increase" },
     { "keys": ">^>!PgDn", "action": "brightness.decrease" },

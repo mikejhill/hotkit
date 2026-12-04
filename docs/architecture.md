@@ -11,7 +11,7 @@ src/Main.ahk
   ├─ Core/Updates      GitHub release checks, fast-forward install
   ├─ Core/App          startup, CLI flags, restart, config watch
   ├─ Ui/ShortcutOsd    searchable shortcut overlay
-  ├─ Modules/*         register actions (Apps, QuickWindows, Windows, Desktop, Display)
+  ├─ Modules/*         register actions (Apps, QuickWindows, Placement, Windows, Desktop, Display)
   ├─ Lib/*             reusable classes with no knowledge of config
   └─ #Include *i local\plugins.generated.ahk
 ```
@@ -70,10 +70,11 @@ Remote sessions: `RemoteSessions` starts after `SimulatedKeys` and watches `EVEN
 ## Libraries
 
 `src/Lib` holds standalone classes (window utilities, DDC/CI, WMI brightness,
-JSON, toasts, Night Light, display scale, `QuickWindow`, `WindowMatcher`). They
+JSON, toasts, Night Light, display scale, `QuickWindow`, `WindowMatcher`,
+`WindowPlacement`). They
 take plain values, not config, and keep decisions in pure static methods
 (`HotkeyText.Parse`, `WindowMatcher.Matches`, `GammaBrightness.GammaFor`,
-`DisplayScale.StepBy`, ...) that the unit tests cover.
+`DisplayScale.StepBy`, `WindowPlacement.Resolve`, ...) that the unit tests cover.
 
 ## Private Code
 
