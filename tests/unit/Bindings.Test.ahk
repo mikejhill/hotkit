@@ -665,7 +665,8 @@ class Bindings_Tests {
         Assert.False(Bindings.ModifierSuspended(Bindings.modifiers["a"]))
         Assert.False(Bindings.ModifierSuspended(Bindings.modifiers["b"]))
         Bindings.modifiers["a"].suspendWhenActive.Push("A")  ; "A" = the active window
-        if WinExist("A")
+        ; A minimized foreground window doesn't count (see SuspendWindows.InUse).
+        if (WinExist("A") && WinGetMinMax("A") != -1)
             Assert.True(Bindings.ModifierSuspended(Bindings.modifiers["a"]))
     }
 

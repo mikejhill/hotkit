@@ -69,10 +69,12 @@ class SuspendWindows {
         }
         ; Foreground events can be missed (elevated windows, a busy thread).
         SetTimer(SuspendWindows._poll, 500)
-        OnExit((*) => SuspendWindows._Leave())
+        OnExit((*) => (SuspendWindows.exiting := true, SuspendWindows._Leave()))
         SuspendWindows.Update()
     }
 
+    ; Set while the app exits: leaving then isn't a focus change.
+    static exiting := false
     ; The WinTitle that matched the active window (for the log).
     static matched := ""
 

@@ -308,8 +308,10 @@ class App {
         layerNote := App.RestoredLayerNote(App._restoredLayer)
         if (Bindings.problems.Length) {
             ; One toast replaces another, so the layer note rides along here.
-            Toast.ShowToast({ color: "FFB000", fadeDelay: 6000 }, "Config Problems: " Bindings.problems.Length,
-                "Tray › Show Config Problems" (layerNote ? ". " layerNote.title "." : ""))
+            lines := ["Config Problems: " Bindings.problems.Length, "Tray › Show Config Problems"]
+            if layerNote
+                lines.Push(layerNote.title ": " layerNote.body)
+            Toast.ShowToast({ color: "FFB000", fadeDelay: 6000 }, lines*)
             for p in Bindings.problems {
                 Debugger.Log(p, "WARN")
                 StatusLog.Warn("problem: " p)
@@ -321,6 +323,8 @@ class App {
     }
 
     static LogSuspendChange() {
+        if SuspendWindows.exiting
+            return
         if SuspendWindows.active
             StatusLog.Info("shortcuts suspended while this window is active: " SuspendWindows.matched)
         else if A_IsSuspended
