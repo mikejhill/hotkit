@@ -665,7 +665,8 @@ class Bindings_Tests {
         Assert.False(Bindings.ModifierSuspended(Bindings.modifiers["a"]))
         Assert.False(Bindings.ModifierSuspended(Bindings.modifiers["b"]))
         Bindings.modifiers["a"].suspendWhenActive.Push("A")  ; "A" = the active window
-        if WinExist("A")
+        ; A minimized foreground window doesn't count (see SuspendWindows.InUse).
+        if (WinExist("A") && WinGetMinMax("A") != -1)
             Assert.True(Bindings.ModifierSuspended(Bindings.modifiers["a"]))
     }
 
@@ -779,6 +780,26 @@ class Bindings_Tests {
         Assert.True(rows[2].active)
         Assert.Throws(() => Bindings.SetLayer("9"), "Unknown layer")
         Assert.Equal("2", Bindings.activeLayer, "a failed switch keeps the layer")
+    }
+
+    static Test_DefaultLayerIsRememberedAndSurvivesSwitches() {
+        Bindings_Tests.Load('{ "layers": { "1": {}, "2": { "default": true } } }')
+        Assert.Equal("2", Bindings.defaultLayer)
+        Bindings.SetLayer("1")
+        Assert.Equal("2", Bindings.defaultLayer, "switching layers keeps the default")
+        Bindings.Reset()
+        Assert.Equal("", Bindings.defaultLayer)
+    }
+
+    static Test_LayerHasBindingsCountsOnlyLayerLimitedBindings() {
+        Bindings_Tests.Load('{ "layers": ["1", "2", "3"], "bindings": [',
+            '{ "keys": "F13", "action": "t.a", "layer": "1" },',
+            '{ "keys": "F14", "action": "t.a", "layer": ["1", "3"] },',
+            '{ "keys": "F15", "action": "t.a" } ] }')
+        Assert.True(Bindings.LayerHasBindings(Bindings.specs, "1"))
+        Assert.True(Bindings.LayerHasBindings(Bindings.specs, "3"))
+        Assert.False(Bindings.LayerHasBindings(Bindings.specs, "2"), "every-layer bindings don't count")
+        Assert.False(Bindings.LayerHasBindings([], "1"))
     }
 
     static Test_StepLayerWraps() {

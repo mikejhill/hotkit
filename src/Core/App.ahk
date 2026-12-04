@@ -13,7 +13,7 @@
 ;   --no-plugin-sync       do not regenerate the plugin include stub
 ;   --exit-after <ms>      exit automatically (used by end-to-end tests)
 class App {
-    static Version := "2.0.0"
+    static Version := "2.1.0"
     static Modules := [AppsModule, QuickWindowsModule, PlacementModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
     static Config := ""
     static ConfigPath := ""
@@ -241,7 +241,7 @@ class App {
                 }
             }
         }
-        App.RestoreLayer()
+        App._restoredLayer := App.RestoreLayer()
         Bindings.ignoreSimulated := !!cfg.Get("settings.ignoreSimulatedKeys", true)
         Bindings.Apply()
         ; After Apply: AutoHotkey's keyboard hook must exist before ours. Remote
@@ -265,7 +265,7 @@ class App {
             Bindings.problems.Push("Couldn't watch for remote session windows, so their clients may take keys first: " e.Message)
         }
         try {
-            SuspendWindows.OnChange := (*) => Tray.RefreshTip()
+            SuspendWindows.OnChange := (*) => (Tray.RefreshTip(), App.LogSuspendChange())
             SuspendWindows.EndPending := () => Bindings.EndPending()
             SuspendWindows.Start(Bindings.suspendWindows, Map(
                 "CapsLock", cfg.Get("settings.keyboard.capsLock", ""),
@@ -305,15 +305,32 @@ class App {
         for fn in App._readyHooks
             try fn.Call()
         Schedules.Fire(App.Restarted ? "reload" : "startup")
+        layerNote := App.RestoredLayerNote(App._restoredLayer)
         if (Bindings.problems.Length) {
-            Toast.ShowToast({ color: "FFB000", fadeDelay: 6000 }, "Config Problems: " Bindings.problems.Length,
-                "Tray › Show Config Problems")
+            ; One toast replaces another, so the layer note rides along here.
+            lines := ["Config Problems: " Bindings.problems.Length, "Tray › Show Config Problems"]
+            if layerNote
+                lines.Push(layerNote.title ": " layerNote.body)
+            Toast.ShowToast({ color: "FFB000", fadeDelay: 6000 }, lines*)
             for p in Bindings.problems {
                 Debugger.Log(p, "WARN")
                 StatusLog.Warn("problem: " p)
             }
         }
+        if (layerNote && !Bindings.problems.Length)
+            Toast.ShowToast(layerNote.options, layerNote.title, layerNote.body)
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
+    }
+
+    static LogSuspendChange() {
+        if SuspendWindows.exiting
+            return
+        if SuspendWindows.active
+            StatusLog.Info("shortcuts suspended while this window is active: " SuspendWindows.matched)
+        else if A_IsSuspended
+            StatusLog.Info("window no longer active; shortcuts stay suspended from the tray")
+        else
+            StatusLog.Info("shortcuts resumed")
     }
 
     static RegisterCoreActions() {
@@ -352,11 +369,47 @@ class App {
         if ShortcutOsd.IsOpen()
             ShortcutOsd.Refresh()
         layer := Bindings.layers[name]
+        if App.LayerIsEmpty(name) {
+            Toast.ShowToast({ color: "FFB000", fadeDelay: 5000 }, layer.label, App.EmptyLayerNote())
+            StatusLog.Info("layer: " name " (no shortcuts of its own)")
+            return
+        }
         if (layer.description != "")
             Toast.ShowToast(, layer.label, layer.description)
         else
             Toast.ShowToast(, layer.label)
         StatusLog.Info("layer: " name)
+    }
+
+    ; A layer other than the default with no bindings of its own: switching to
+    ; it silently turns off every layer-limited shortcut.
+    static LayerIsEmpty(name) => name != Bindings.defaultLayer
+        && !Bindings.LayerHasBindings(Bindings.specs, name)
+
+    static EmptyLayerNote() {
+        note := "No shortcuts on this layer; only those for every layer work."
+        if (Bindings.defaultLayer != "")
+            note .= " Switch back to " Bindings.layers[Bindings.defaultLayer].label "."
+        return note
+    }
+
+    static _restoredLayer := ""
+
+    ; After a restart on a layer other than the default, a toast says so: the
+    ; layer is remembered, so a restart alone doesn't bring the default back.
+    ; Returns "" when there is nothing to say (no layer restored, or a startup
+    ; action has switched layers since), else { options, title, body }.
+    static RestoredLayerNote(restored) {
+        name := Bindings.activeLayer
+        if (restored = "" || name != restored || name = Bindings.defaultLayer)
+            return ""
+        empty := App.LayerIsEmpty(name)
+        StatusLog.Info("layer restored: " name (empty ? " (no shortcuts of its own)" : ""))
+        options := { fadeDelay: 6000 }
+        if empty
+            options.color := "FFB000"
+        return { options: options, title: Bindings.layers[name].label " Is Still Active",
+            body: empty ? App.EmptyLayerNote() : "Kept from before the restart." }
     }
 
     static StepLayer(step) {
@@ -367,10 +420,12 @@ class App {
 
     ; Goes back to the layer that was active before the last restart (config
     ; saves restart the app), when it still exists.
+    ; Returns the layer it restored, or "".
     static RestoreLayer() {
         name := MapGet(App.LoadState(), "layer", "")
         if (name != "" && !IsObject(name) && Bindings.layers.Has(String(name)))
-            Bindings.SetLayer(name)
+            return Bindings.SetLayer(name)
+        return ""
     }
 
     static LoadState() {

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-03
+
+### Added
+- Switching to a layer, other than the default, with no bindings of its own shows a warning toast: only bindings on every layer work there.
+- Starting on a layer other than the default, kept from before the restart, shows a toast. Before, a stray layer switch survived restarts unnoticed.
+- `hotkit.log` records when `suspendWhenActive` suspends and resumes shortcuts, with the matching WinTitle.
+
+### Fixed
+- A minimized `suspendWhenActive` window (in `settings` or on a modifier) no longer keeps shortcuts suspended when Windows leaves it the foreground window.
+
 ## [2.0.0] - 2026-12-03
 
 ### Removed
