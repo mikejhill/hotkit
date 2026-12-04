@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Switching to a layer with no bindings of its own shows the usual layer toast again instead of a warning; `hotkit.log` still notes it. A restored layer's toast is never a warning.
+
+### Fixed
+- A minimized `suspendWhenActive` window left in the foreground suspends shortcuts again, since it still gets the keys (Citrix App Protection scrambles what hooks see there), and Hotkit now hands focus to the next window so shortcuts come back.
+
 ## [2.1.0] - 2026-12-03
 
 ### Added

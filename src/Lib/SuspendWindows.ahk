@@ -78,33 +78,85 @@ class SuspendWindows {
     ; The WinTitle that matched the active window (for the log).
     static matched := ""
 
-    ; Whether a window matching `title` is active and not minimized.
-    static InUse(title) {
-        hwnd := WinActive(title)
-        return hwnd && WinGetMinMax(hwnd) != -1
-    }
-
-    ; A minimized window can stay the foreground window (nothing else took
-    ; focus), but it isn't in use, so it doesn't suspend anything.
+    ; The active window when it matches a listed WinTitle, else 0. A minimized
+    ; window counts: it can stay the foreground window when nothing else took
+    ; focus, and it still gets the keys (and may scramble what hooks see).
     static Matches() {
         for title in SuspendWindows.titles {
-            if SuspendWindows.InUse(title) {
+            if (hwnd := WinActive(title)) {
                 SuspendWindows.matched := title
-                return true
+                return hwnd
             }
         }
-        return false
+        return 0
     }
 
     static Update() {
         want := false
-        try want := SuspendWindows.Matches()
+        try {
+            hwnd := SuspendWindows.Matches()
+            want := !!hwnd
+            ; A minimized listed window left in the foreground hands focus to
+            ; the next window, as Windows usually does, so shortcuts come back.
+            if (want && WinGetMinMax(hwnd) = -1)
+                SuspendWindows._HandOff(hwnd)
+        }
         if (want = SuspendWindows.active)
             return
         if want
             SuspendWindows._Enter()
         else
             SuspendWindows._Leave()
+    }
+
+    static _handedOff := 0
+    static _handedAt := 0
+
+    static _HandOff(hwnd) {
+        ; Once per window every 2 seconds, so a window that takes focus back isn't fought over.
+        if (hwnd = SuspendWindows._handedOff && A_TickCount - SuspendWindows._handedAt < 2000)
+            return
+        SuspendWindows._handedOff := hwnd
+        SuspendWindows._handedAt := A_TickCount
+        next := SuspendWindows.NextWindow(hwnd)
+        try WinActivate(next ? "ahk_id " next : "ahk_class Shell_TrayWnd")
+    }
+
+    ; The topmost visible, restored, unowned app window below `skip` in
+    ; z-order that isn't a listed window, else 0.
+    static NextWindow(skip) {
+        for h in WinGetList() {
+            if (h = skip || SuspendWindows._IsListed(h))
+                continue
+            try {
+                if SuspendWindows._IsCandidate(h)
+                    return h
+            }
+        }
+        return 0
+    }
+
+    static _IsListed(hwnd) {
+        for title in SuspendWindows.titles {
+            if WinExist(title " ahk_id " hwnd)
+                return true
+        }
+        return false
+    }
+
+    static _IsCandidate(hwnd) {
+        if (WinGetMinMax(hwnd) = -1 || WinGetTitle(hwnd) = "")
+            return false
+        if (WinGetExStyle(hwnd) & 0x80)  ; WS_EX_TOOLWINDOW
+            return false
+        if DllCall("user32\GetWindow", "ptr", hwnd, "uint", 4, "ptr")  ; GW_OWNER
+            return false
+        cls := WinGetClass(hwnd)
+        if (cls = "Progman" || cls = "WorkerW" || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd")
+            return false
+        cloaked := 0  ; DWMWA_CLOAKED: on another virtual desktop, or a hidden UWP frame
+        try DllCall("dwmapi\DwmGetWindowAttribute", "ptr", hwnd, "uint", 14, "uint*", &cloaked, "uint", 4)
+        return !cloaked
     }
 
     ; Lock keys a toggle action forces at runtime (keyboard.toggleCapsLock)
