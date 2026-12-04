@@ -92,40 +92,56 @@ class SuspendWindows {
     }
 
     static Update() {
-        want := false
+        want := false, hwnd := 0
         try {
             hwnd := SuspendWindows.Matches()
             want := !!hwnd
-            ; A minimized listed window left in the foreground hands focus to
-            ; the next window, as Windows usually does, so shortcuts come back.
-            if (want && WinGetMinMax(hwnd) = -1)
-                SuspendWindows._HandOff(hwnd)
         }
-        if (want = SuspendWindows.active)
-            return
+        if (want != SuspendWindows.active) {
+            if want
+                SuspendWindows._Enter()
+            else
+                SuspendWindows._Leave()
+        }
+        ; A minimized listed window left in the foreground hands focus to the
+        ; next window, as Windows usually does, so shortcuts come back. After
+        ; _Enter: pending actions must finish before another window has focus.
         if want
-            SuspendWindows._Enter()
-        else
-            SuspendWindows._Leave()
+            try SuspendWindows._HandOff(hwnd)
     }
 
     static _handedOff := 0
     static _handedAt := 0
 
     static _HandOff(hwnd) {
+        if (WinGetMinMax(hwnd) != -1)
+            return
         ; Once per window every 2 seconds, so a window that takes focus back isn't fought over.
-        if (hwnd = SuspendWindows._handedOff && A_TickCount - SuspendWindows._handedAt < 2000)
+        now := DllCall("GetTickCount64", "int64")
+        if (hwnd = SuspendWindows._handedOff && now - SuspendWindows._handedAt < 2000)
             return
         SuspendWindows._handedOff := hwnd
-        SuspendWindows._handedAt := A_TickCount
+        SuspendWindows._handedAt := now
         next := SuspendWindows.NextWindow(hwnd)
-        try WinActivate(next ? "ahk_id " next : "ahk_class Shell_TrayWnd")
+        ; The user may have moved focus during the scan.
+        if (WinExist("A") != hwnd || WinGetMinMax(hwnd) != -1)
+            return
+        WinActivate(next ? "ahk_id " next : "ahk_class Shell_TrayWnd")
+        ; Resume now rather than at the next poll.
+        SetTimer(() => SuspendWindows.Update(), -50)  ; own timer: _poll keeps its period
     }
 
-    ; The topmost visible, restored, unowned app window below `skip` in
-    ; z-order that isn't a listed window, else 0.
+    ; The first visible, restored, unowned app window after `skip` in z-order
+    ; (wrapping around) that isn't a listed window, else 0.
     static NextWindow(skip) {
-        for h in WinGetList() {
+        list := WinGetList()
+        start := 0
+        for i, h in list {
+            if (h = skip)
+                start := i
+        }
+        loop list.Length {
+            h := list[Mod(start - 1 + A_Index, list.Length) + 1]
             if (h = skip || SuspendWindows._IsListed(h))
                 continue
             try {
