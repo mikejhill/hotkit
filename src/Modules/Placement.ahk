@@ -445,8 +445,11 @@ class PlacementModule {
                 }
             } else {
                 ; A closed window is skipped unless the layout was to open it.
-                if entries[i]["launchIfMissing"]
-                    problems.Push(PlacementModule.Label(entries[i]) ": didn't open")
+                ; A match an earlier entry took is a conflict, not a closed window.
+                if candidates[i].Length
+                    problems.Push(PlacementModule.Label(entries[i]) ": its window was used by an earlier entry")
+                else if entries[i]["launchIfMissing"]
+                    problems.Push(PlacementModule.Label(entries[i]) ": no window appeared after launching it")
                 else
                     skipped.Push(PlacementModule.Label(entries[i]))
             }
