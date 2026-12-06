@@ -6,6 +6,22 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Layout editor (tray › *Window Layouts* › *Edit Layouts…*, or the `layout.edit` action): update a saved layout from the open windows, rename, delete, or restore it, reorder its windows, and choose which windows open when missing and which one is focused.
+- A layout can name the window to focus after a restore: `"activate": true` in that entry's placement. `layout.save` marks the window that was active.
+- `layouts.json` gets a schema, `layouts.schema.json`, kept next to `config.json` like `config.schema.json`, so editors describe and check saved layouts.
+- Placement field `fitToArea`, the new name of `keepInside`, which still works.
+
+### Changed
+- The tray's *Window Layouts* menu lists layouts by name, without "Restore" in front.
+- *Save Current Layout…* offers the saved layout names to replace one.
+- Clearer descriptions for every placement and layout field in the config schema.
+
+### Fixed
+- Restoring a layout keeps the saved stacking order: maximizing a window no longer raises the previously active window above the others, and launched windows are stacked again at the end.
+- Restoring a layout with several windows of one app puts each window back in its own place, matched by its saved title.
+- Ctrl+Backspace deletes the previous word in Hotkit's text boxes instead of typing a box character.
+
 ## [2.3.0] - 2026-12-06
 
 ### Added

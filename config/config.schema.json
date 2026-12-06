@@ -471,29 +471,9 @@
     },
     "layouts": {
       "type": "object",
-      "description": "Window layouts restored by layout.restore; list order is front-to-back.",
+      "description": "Window layouts restored by layout.restore. Layouts saved with layout.save go to layouts.json instead (see layouts.schema.json).",
       "additionalProperties": {
-        "type": "object",
-        "required": [
-          "windows"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "activate": {
-            "type": "boolean",
-            "description": "Focus the first window afterwards (default true)."
-          },
-          "windows": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/$defs/layoutEntry"
-            }
-          }
-        },
-        "additionalProperties": false
+        "$ref": "#/$defs/layout"
       }
     },
     "bindings": {
@@ -1042,7 +1022,7 @@
       "description": "Where and how to place a window. Omitted fields keep the window's current value. See docs/window-placement.md.",
       "properties": {
         "monitor": {
-          "description": "Monitor number (1, 2, ...), or primary, mouse, active (the active window's), window (its own), next, or previous.",
+          "description": "Which monitor: a number (1, 2, ...; the order can differ from Windows Settings, so save a layout to see which number a monitor has), or primary, mouse (under the mouse), active (the active window's), window (the one the window is on), next, or previous.",
           "oneOf": [
             {
               "type": "integer",
@@ -1065,14 +1045,14 @@
             "primary",
             "skip"
           ],
-          "description": "When the monitor doesn't exist: use the primary monitor (default) or leave the window alone."
+          "description": "When the monitor doesn't exist (for example a laptop away from its dock): use the primary monitor (default), or skip, which leaves the window where it is."
         },
         "area": {
           "enum": [
             "work",
             "monitor"
           ],
-          "description": "work (default) excludes the taskbar; monitor is the whole screen."
+          "description": "The rectangle positions and sizes are relative to: work (default) is the monitor minus the taskbar; monitor is the whole screen."
         },
         "snap": {
           "enum": [
@@ -1092,11 +1072,11 @@
             "full",
             "center"
           ],
-          "description": "A zone of the area; center keeps the size and centers the window."
+          "description": "Snap the window into a zone of the area, like Windows Snap (left half, top-right quarter, thirds, ...). center keeps its size and centers it."
         },
         "grid": {
           "type": "object",
-          "description": "A cell span of a grid over the area; numbers start at 1.",
+          "description": "Place the window on cells of a grid laid over the area: columns and rows set the grid; column and row (from 1) pick the top-left cell; columnSpan and rowSpan how many cells it covers.",
           "required": [
             "columns",
             "rows"
@@ -1132,7 +1112,7 @@
         "margin": {
           "type": "number",
           "minimum": 0,
-          "description": "Gap in logical pixels around a snap or grid zone."
+          "description": "Gap in logical pixels around a snap or grid zone; neighbors share it, so the gap between two windows equals the gap at the screen edge."
         },
         "width": {
           "oneOf": [
@@ -1144,7 +1124,7 @@
               "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
             }
           ],
-          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+          "description": "Window width: logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\". Omitted keeps the current width."
         },
         "height": {
           "oneOf": [
@@ -1156,7 +1136,7 @@
               "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
             }
           ],
-          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+          "description": "Window height: logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\". Omitted keeps the current height."
         },
         "at": {
           "enum": [
@@ -1171,7 +1151,7 @@
             "bottomRight",
             "mouse"
           ],
-          "description": "Point of the area (or the mouse) that x and y offset from."
+          "description": "The point of the area the window is positioned from (topLeft, center, bottomRight, ...), or mouse. x and y then offset from that point."
         },
         "anchor": {
           "enum": [
@@ -1185,7 +1165,7 @@
             "bottom",
             "bottomRight"
           ],
-          "description": "Point of the window placed on at. Default: the same as at, or center for mouse."
+          "description": "Which point of the window sits on the at point. Default: the same point as at (so topLeft puts the window's top-left corner there), or center for mouse."
         },
         "x": {
           "oneOf": [
@@ -1197,7 +1177,7 @@
               "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
             }
           ],
-          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+          "description": "Offset from the at point, right (x) or down (y): logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"10%\". Negative moves left or up."
         },
         "y": {
           "oneOf": [
@@ -1209,31 +1189,39 @@
               "pattern": "^\\s*-?\\d+(\\.\\d+)?\\s*%$"
             }
           ],
-          "description": "Logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"50%\"."
+          "description": "Offset from the at point, right (x) or down (y): logical pixels (scaled by the monitor's DPI), or a percentage of the area such as \"10%\". Negative moves left or up."
+        },
+        "fitToArea": {
+          "type": "boolean",
+          "description": "Move and shrink the window so all of it is inside the area (default true). false lets it hang over the edge, as saved layouts do to keep a window exactly where it was."
         },
         "keepInside": {
           "type": "boolean",
-          "description": "Shrink and move the window to fit the area (default true)."
+          "deprecated": true,
+          "description": "Old name of fitToArea; still works. fitToArea wins when both are set."
         },
         "state": {
           "enum": [
             "normal",
             "maximized",
             "minimized"
-          ]
+          ],
+          "description": "normal, maximized (on the chosen monitor), or minimized. Omitted: normal when the placement sets a position or size, otherwise unchanged."
         },
         "alwaysOnTop": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Keep the window above all normal windows (true) or clear that (false)."
         },
         "zOrder": {
           "enum": [
             "top",
             "bottom"
-          ]
+          ],
+          "description": "Bring the window to the front of the other windows (top) or send it behind them (bottom), without focusing it. Layout restores stack windows in list order."
         },
         "activate": {
           "type": "boolean",
-          "description": "Focus the window afterwards (default true for placement.apply and window.place; layouts use their own activate)."
+          "description": "Focus the window afterwards. placement.apply and window.place default to true. In a layout, true marks the one window to focus after the restore (layout.save marks the window that was active)."
         }
       },
       "additionalProperties": false
@@ -1242,10 +1230,11 @@
       "type": "object",
       "properties": {
         "description": {
-          "type": "string"
+          "type": "string",
+          "description": "A label for the window in messages and the layout editor. In saved layouts it is the window's title, which also picks the right window when an app has several."
         },
         "match": {
-          "description": "Window matcher object, or a WinTitle string (RegEx title mode).",
+          "description": "Which window: a window matcher object (exe, class, title, ...), or a WinTitle string (RegEx title mode).",
           "oneOf": [
             {
               "$ref": "#/$defs/windowMatch"
@@ -1270,7 +1259,8 @@
         },
         "launchTimeoutSeconds": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "How long to wait for a launched window to appear (default 15)."
         },
         "windows": {
           "enum": [
@@ -1293,10 +1283,11 @@
           "description": "A placements id; other fields override it."
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "description": "A label for the window in messages and the layout editor. In saved layouts it is the window's title, which also picks the right window when an app has several."
         },
         "match": {
-          "description": "Window matcher object, or a WinTitle string (RegEx title mode).",
+          "description": "Which window: a window matcher object (exe, class, title, ...), or a WinTitle string (RegEx title mode).",
           "oneOf": [
             {
               "$ref": "#/$defs/windowMatch"
@@ -1321,7 +1312,8 @@
         },
         "launchTimeoutSeconds": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "How long to wait for a launched window to appear (default 15)."
         },
         "windows": {
           "enum": [
@@ -1335,6 +1327,36 @@
         }
       },
       "additionalProperties": false
+    },
+    "layout": {
+      "type": "object",
+      "required": [
+        "windows"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "A note about the layout; not shown anywhere."
+        },
+        "activate": {
+          "type": "boolean",
+          "description": "Focus a window when the restore finishes (default true): the entry whose placement has \"activate\": true, else the first window that was placed."
+        },
+        "windows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/layoutEntry"
+          },
+          "description": "The windows to place, front to back."
+        },
+        "savedAt": {
+          "type": "string",
+          "description": "When layout.save wrote this layout (layouts.json only)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "A set of windows restored together by layout.restore. Windows are listed front to back: the first ends up in front."
     }
   }
 }

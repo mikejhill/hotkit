@@ -17,6 +17,7 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\..\..\src\Lib\HotkeyText.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\AppUtil.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\Cron.ahk
+#Include %A_ScriptDir%\..\..\src\Lib\EditKeys.ahk
 #Include %A_ScriptDir%\..\..\src\Core\Paths.ahk
 #Include %A_ScriptDir%\..\..\src\Core\StatusLog.ahk
 #Include %A_ScriptDir%\..\..\src\Core\Config.ahk

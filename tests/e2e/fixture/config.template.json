@@ -22,6 +22,7 @@
     { "keys": ">^>!F16", "action": "osd.toggle" },
     { "keys": ">^>!F15", "action": "app.exit" },
     { "keys": ">^>!F13", "action": "app.toggle", "args": ["e2ewin"] },
+    { "keys": ">^>!F14", "action": "layout.edit" },
     { "keys": ">^>!F12", "action": "quickWindow.toggle", "args": ["qw"] },
     { "keys": ">^>!F11", "action": "window.sendBackward" },
     { "keys": ">^>!F10", "action": "window.sendToBack" },

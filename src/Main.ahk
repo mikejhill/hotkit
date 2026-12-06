@@ -29,6 +29,7 @@ for arg in A_Args {
 #Include %A_ScriptDir%\Lib\JSON.ahk
 #Include %A_ScriptDir%\Lib\PackageVirtualization.ahk
 #Include %A_ScriptDir%\Lib\Cron.ahk
+#Include %A_ScriptDir%\Lib\EditKeys.ahk
 
 #Include %A_ScriptDir%\Core\Paths.ahk
 #Include %A_ScriptDir%\Core\StatusLog.ahk

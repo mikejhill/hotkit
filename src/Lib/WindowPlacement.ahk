@@ -15,7 +15,8 @@
 ;   width, height, x, y   a number (logical pixels, scaled by the monitor's DPI) or "N%" of the area
 ;   at          a point of the area (see Points) or "mouse"; x and y offset from it
 ;   anchor      the point of the window placed on `at`
-;   keepInside  clamp and shrink the window into the area (default true)
+;   fitToArea   move and shrink the window so it fits inside the area (default
+;               true); keepInside is the old name and still works
 ;   state       "normal" | "maximized" | "minimized"
 ;   alwaysOnTop true | false
 ;   zOrder      "top" | "bottom"
@@ -27,7 +28,7 @@
 ; Everything runs per-monitor DPI aware, in physical pixels.
 class WindowPlacement {
     static Fields := ["monitor", "fallback", "area", "snap", "grid", "margin", "width", "height", "at",
-        "anchor", "x", "y", "keepInside", "state", "alwaysOnTop", "zOrder", "activate"]
+        "anchor", "x", "y", "fitToArea", "keepInside", "state", "alwaysOnTop", "zOrder", "activate"]
     static MonitorNames := ["primary", "mouse", "active", "window", "next", "previous"]
     static States := ["normal", "maximized", "minimized"]
     static GridFields := ["columns", "rows", "column", "row", "columnSpan", "rowSpan"]
@@ -93,7 +94,7 @@ class WindowPlacement {
         }
         if spec.Has("margin") && !(IsNumber(spec["margin"]) && !(spec["margin"] is String) && spec["margin"] >= 0)
             throw ValueError("placement margin must be a number of pixels from 0.")
-        for f in ["keepInside", "alwaysOnTop", "activate"] {
+        for f in ["fitToArea", "keepInside", "alwaysOnTop", "activate"] {
             if spec.Has(f) && !WindowPlacement._IsBool(spec[f])
                 throw ValueError("placement " f " must be true or false.")
         }
@@ -198,7 +199,7 @@ class WindowPlacement {
             } else {
                 x := win.left, y := win.top
             }
-            if (MapGet(spec, "keepInside", true)) {
+            if (WindowPlacement.FitsToArea(spec)) {
                 w := Min(w, areaW), h := Min(h, areaH)
                 x := Max(area.left, Min(x, area.right - w))
                 y := Max(area.top, Min(y, area.bottom - h))
@@ -208,6 +209,10 @@ class WindowPlacement {
         state := spec.Has("state") ? spec["state"] : (geometric ? "normal" : win.state)
         return { monitor: mon.index, x: r.x, y: r.y, width: r.width, height: r.height, state: state, geometric: geometric }
     }
+
+    ; Whether to fit the window into the area: fitToArea, or its old name
+    ; keepInside, else true.
+    static FitsToArea(spec) => spec.Has("fitToArea") ? spec["fitToArea"] : MapGet(spec, "keepInside", true)
 
     ; Pixel rectangle of a fractional zone. margin insets outer edges fully and
     ; shared edges by half, so the gap between neighbors equals the gap at the edge.
@@ -292,7 +297,7 @@ class WindowPlacement {
             spec["y"] := WindowPlacement.Percent((win.top - work.top) / h)
             spec["width"] := WindowPlacement.Percent(win.width / w)
             spec["height"] := WindowPlacement.Percent(win.height / h)
-            spec["keepInside"] := false
+            spec["fitToArea"] := false
         }
         spec["state"] := win.state
         return spec

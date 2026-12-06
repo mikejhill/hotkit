@@ -44,9 +44,11 @@ windows you have open.
 | `window.place` | placement object, or a rule id | Places the active window |
 | `layout.restore` | layout id | Restores every window of a layout |
 | `layout.save` | layout id | Saves the open windows as a layout |
+| `layout.edit` | | Opens the layout editor |
 
-The tray has *Actions › Window Layouts*, with an item to restore each layout and
-*Save Current Layout…*, which asks for a name.
+The tray has *Actions › Window Layouts*: each layout's name restores it, *Save
+Current Layout…* asks for a name (pick an existing one to replace it), and *Edit
+Layouts…* opens the editor.
 
 ## Placement
 
@@ -67,11 +69,11 @@ such as `"50%"`.
 | `at` | a point of the area: `topLeft`, `top`, `topRight`, `left`, `center`, `right`, `bottomLeft`, `bottom`, `bottomRight`; or `"mouse"` | same spot relative to the area |
 | `anchor` | the point of the window that goes on `at` | same as `at`; `center` for `"mouse"` |
 | `x`, `y` | offset from `at`, pixels or `"N%"`, positive to the right and down | `0` |
-| `keepInside` | shrink and move the window so it fits the area | `true` |
+| `fitToArea` | move and shrink the window so all of it is inside the area; `false` lets it hang over the edge. `keepInside` is its old name and still works | `true` |
 | `state` | `"normal"`, `"maximized"`, or `"minimized"` | current; `"normal"` when a size, position, snap, or grid is given |
 | `alwaysOnTop` | `true` or `false` | current |
 | `zOrder` | `"top"` or `"bottom"` | current |
-| `activate` | focus the window afterwards | `true` for `placement.apply` and `window.place` |
+| `activate` | focus the window afterwards; in a layout, marks the window to focus after the restore | `true` for `placement.apply` and `window.place` |
 
 Examples:
 
@@ -105,7 +107,7 @@ A rule says which window to place, how to open it, and where it goes.
 | `launchTimeoutSeconds` | How long to wait for the launched window (default 15) |
 | `windows` | `"first"` (default) places the window used most recently; `"all"` places every match |
 | `placement` | The placement |
-| `description` | Name used in messages |
+| `description` | Name used in messages and the layout editor. In saved layouts it is the window's title, which picks the right window when an app has several |
 
 Windows on other virtual desktops count as matches.
 
@@ -116,18 +118,20 @@ A layout lists rules to restore together:
 | Field | Meaning |
 | --- | --- |
 | `windows` | The entries: a rule object, or `{ "rule": "<id>" }` plus fields that override it. An overriding `placement` changes only the fields it names |
-| `activate` | Focus the first entry's window afterwards (default `true`) |
+| `activate` | Focus a window when the restore finishes (default `true`): the entry whose placement has `"activate": true`, else the first window placed. `false` focuses none |
 
 Restoring a layout:
 
-1. Each entry takes the most recently used matching window that no earlier entry
-   took, so three Edge entries place three different Edge windows.
+1. Each entry takes a matching window that no earlier entry took, so three Edge
+   entries place three different Edge windows. A window whose title equals the
+   entry's `description` comes first, then the most recently used.
 2. Entries without a window and with `launchIfMissing` are launched together,
    and each takes the first new window that matches.
-3. Windows are placed from the last entry to the first, each raised on top, so
-   the first entry ends in front.
+3. Windows are placed from the last entry to the first.
 4. Apps such as browsers move their window to its old position shortly after it
    opens, so launched windows are placed again a second later.
+5. The windows are stacked in list order, the first in front (an entry with
+   `"zOrder": "bottom"` stays at the back), and the chosen window is focused.
 
 A toast lists entries that had no window or couldn't be moved; the rest of the
 layout is still restored.
@@ -136,9 +140,10 @@ layout is still restored.
 
 `layout.save` records the open app windows on the current virtual desktop,
 front to back: process and class (and app id for packaged apps and web apps),
-monitor, position and size as percentages of the work area, minimized or
-maximized state, and always on top. It skips tool windows, dialogs, hidden quick
-windows, and Hotkit's own windows.
+title, monitor, position and size as percentages of the work area, minimized or
+maximized state, and always on top. The active window is marked with
+`"activate": true` (the frontmost one when Hotkit's own window was active). It
+skips tool windows, dialogs, hidden quick windows, and Hotkit's own windows.
 
 Saved layouts go to `layouts.json` next to `config.json`, so saving never
 rewrites your config or restarts Hotkit. `layout.restore` finds them by name.
@@ -146,9 +151,32 @@ A name defined under `layouts` in `config.json` can't be saved over.
 
 Saved entries have `launchIfMissing: false` and a `launch` command (the app id
 for packaged apps, otherwise the program's path). To have a restore open
-missing windows, set `launchIfMissing` to `true` in `layouts.json`, or copy the
-layout into `config.json` and edit it there. Percentages keep a saved layout
-usable on a computer whose monitors have other sizes.
+missing windows, turn on *Open If Missing* in the editor, set `launchIfMissing`
+to `true` in `layouts.json`, or copy the layout into `config.json`. Percentages
+keep a saved layout usable on a computer whose monitors have other sizes.
+
+`layouts.json` starts with `"$schema": "./layouts.schema.json"`. Hotkit keeps
+that file and `config.schema.json` next to it, so editors such as VS Code
+describe and check every field.
+
+## Layout Editor
+
+*Edit Layouts…* in the tray (or `layout.edit`) lists every layout. A saved
+layout's windows are listed front to back with their monitor, state, position
+and size, whether they open when missing, and which one is focused. You can:
+
+- **Save Windows**: save the open windows under the name in the name box, which
+  replaces that layout or adds a new one.
+- **Rename**, **Delete**, or **Restore** the selected layout.
+- **Move Up** and **Move Down**: change a window's place in the stack.
+- **Open If Missing**: launch the window when a restore doesn't find it.
+- **Focus on Restore**: focus this window after a restore (choose it again to
+  focus the frontmost window instead).
+- **Remove Window**: leave a window out of the layout.
+- **Edit File**: open `layouts.json` for anything else.
+
+Changes are written to `layouts.json` right away. Layouts from `config.json`
+are shown read-only.
 
 ## Quick Windows
 

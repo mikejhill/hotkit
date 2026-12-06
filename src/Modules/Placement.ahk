@@ -4,6 +4,8 @@
 #Include %A_LineFile%\..\..\Lib\WindowMatcher.ahk
 #Include %A_LineFile%\..\..\Lib\WindowUtil.ahk
 #Include %A_LineFile%\..\..\Lib\Toast.ahk
+#Include %A_LineFile%\..\..\Lib\EditKeys.ahk
+#Include %A_LineFile%\..\..\Ui\LayoutEditor.ahk
 
 ; Window placement rules and layouts (see docs/window-placement.md).
 ;
@@ -54,6 +56,8 @@ class PlacementModule {
             "Restore a window layout", "layout id")
         reg("layout.save", (id) => PlacementModule.Save(id),
             "Save the open windows as a layout", "layout id")
+        reg("layout.edit", (*) => LayoutEditor.Show(),
+            "Open the window layout editor", "")
         for problem in PlacementModule.Problems()
             Bindings.problems.Push(problem)
     }
@@ -93,6 +97,8 @@ class PlacementModule {
         } catch as e {
             throw ValueError("layouts.json: " e.Message)
         }
+        if (data is Map && data.Has("$schema"))
+            data.Delete("$schema")
         PlacementModule.Saved := data
         for id in data {
             try PlacementModule.LayoutEntries(id)
@@ -113,22 +119,16 @@ class PlacementModule {
             return
         m.Delete()
         ids := PlacementModule.LayoutIds()
+        ; Each layout name restores it; the name alone reads better than a verb.
         for id in ids
-            m.Add("Restore " PlacementModule.MenuText(id), ActionRegistry.Callback(Map("action", "layout.restore", "args", [id])))
+            m.Add(PlacementModule.MenuText(id), ActionRegistry.Callback(Map("action", "layout.restore", "args", [id])))
         if ids.Length
             m.Add()
-        m.Add("&Save Current Layout…", (*) => PlacementModule.PromptSave())
+        m.Add("&Save Current Layout…", (*) => LayoutEditor.ShowSave())
+        m.Add("&Edit Layouts…", (*) => LayoutEditor.Show())
     }
 
     static MenuText(id) => StrReplace(id, "&", "&&")
-
-    ; mutate: off (shows an input dialog)
-    static PromptSave() {
-        result := InputBox("Name for the current window layout:", "Save Window Layout", "w320 h120", "Saved")
-        if (result.Result = "OK" && Trim(result.Value) != "")
-            ActionRegistry.SafeInvoke("layout.save", [Trim(result.Value)])
-    }
-    ; mutate: on
 
     ; Layout ids from config, then saved ones, without duplicates.
     static LayoutIds() {
@@ -256,6 +256,38 @@ class PlacementModule {
         return out
     }
 
+    ; Pure: list reordered so windows whose title matches hint come first, each
+    ; group keeping its order. titles[i] is list[i]'s title. A hint that ends
+    ; in "…" (a title cut short when saved) matches titles that start with it.
+    static Prefer(list, titles, hint) {
+        if (hint = "")
+            return list
+        cut := SubStr(hint, -1) = "…"
+        stem := cut ? SubStr(hint, 1, -1) : hint
+        first := [], rest := []
+        for i, hwnd in list {
+            t := titles[i]
+            if (cut ? SubStr(t, 1, StrLen(stem)) == stem : t == hint)
+                first.Push(hwnd)
+            else
+                rest.Push(hwnd)
+        }
+        first.Push(rest*)
+        return first
+    }
+
+    ; Pure: the entry a restore focuses: the first whose placement says
+    ; activate, else the first. 0 when the layout focuses nothing.
+    static FocusIndex(entries, activate) {
+        if !activate
+            return 0
+        for i, rule in entries {
+            if MapGet(rule["placement"], "activate", false)
+                return i
+        }
+        return entries.Length ? 1 : 0
+    }
+
     ; Pure: launch command for a saved window. A packaged or PWA window starts
     ; through its app id; anything else through its executable.
     static LaunchFor(aumid, path) {
@@ -328,8 +360,17 @@ class PlacementModule {
         layout := PlacementModule.LayoutEntries(id)
         entries := layout.entries
         candidates := []
-        for rule in entries
-            candidates.Push(PlacementModule.Find(rule, Map()))
+        for rule in entries {
+            list := PlacementModule.Find(rule, Map())
+            titles := []
+            for hwnd in list {
+                t := ""
+                try t := WinGetTitle("ahk_id " hwnd)
+                titles.Push(t)
+            }
+            ; Several windows of one app: the one with the saved title first.
+            candidates.Push(PlacementModule.Prefer(list, titles, rule["description"]))
+        }
         targets := PlacementModule.Assign(candidates)
         missing := []
         missingIndex := []
@@ -355,6 +396,7 @@ class PlacementModule {
         }
         problems := []
         placed := []
+        stack := []
         results := Map()
         ; Back to front, each raised on top, so the first entry ends in front.
         i := entries.Length
@@ -366,6 +408,8 @@ class PlacementModule {
                     if IsObject(t) {
                         results[targets[i]] := t
                         placed.InsertAt(1, targets[i])
+                        if (MapGet(entries[i]["placement"], "zOrder", "top") = "top")
+                            stack.InsertAt(1, targets[i])
                     }
                 } catch as e {
                     problems.Push(PlacementModule.Label(entries[i]) ": " e.Message)
@@ -376,7 +420,15 @@ class PlacementModule {
             i--
         }
         PlacementModule.Settle(launched, results)
-        if (layout.activate) {
+        ; Maximizing hands focus back to the window that had it, which raises
+        ; that window, and launched apps raise themselves: stack again at the end.
+        PlacementModule.Restack(stack)
+        focus := PlacementModule.FocusIndex(entries, layout.activate)
+        if (focus && targets[focus] && results.Has(targets[focus])
+                && WindowPlacement.State(targets[focus]) != "minimized") {
+            PlacementModule.Focus(targets[focus])
+        } else if focus {
+            ; The chosen window is missing or minimized: the frontmost placed one.
             for hwnd in placed {
                 if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized") {
                     PlacementModule.Focus(hwnd)
@@ -388,6 +440,24 @@ class PlacementModule {
             Toast.ShowToast({ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n"))
         else
             Toast.ShowToast(, "Layout Restored:", id)
+    }
+
+    ; Stacks windows in list order (front to back) without focusing them.
+    ; Always-on-top windows stack among themselves; minimized ones are left.
+    static Restack(hwnds) {
+        for band in [true, false] {
+            prev := 0 ; HWND_TOP
+            for hwnd in hwnds {
+                try {
+                    if (!WinExist("ahk_id " hwnd) || WindowPlacement.State(hwnd) = "minimized")
+                        continue
+                    if (!!(WinGetExStyle("ahk_id " hwnd) & 0x8) != band)
+                        continue
+                    WindowUtil._SetZOrder(hwnd, prev)
+                    prev := hwnd
+                }
+            }
+        }
     }
 
     ; Places windows; returns { placed, failures }. Skipped windows (missing
@@ -546,11 +616,16 @@ class PlacementModule {
         try {
             mons := WindowPlacement.Monitors()
             own := DllCall("GetCurrentProcessId")
+            active := WinExist("A")
+            focusEntry := ""
             for hwnd in WinGetList() {
                 try {
                     entry := PlacementModule.Describe(hwnd, mons, own)
-                    if IsObject(entry)
+                    if IsObject(entry) {
                         windows.Push(entry)
+                        if (hwnd = active)
+                            focusEntry := entry
+                    }
                 }
             }
         } finally {
@@ -558,24 +633,46 @@ class PlacementModule {
         }
         if !windows.Length
             throw ValueError("No windows to save.")
+        ; The window that was active is focused on restore; saving from the
+        ; tray or the editor leaves none of them active, so the frontmost.
+        focusEntry := IsObject(focusEntry) ? focusEntry : windows[1]
+        focusEntry["placement"]["activate"] := JSON.True
+        saved := PlacementModule.ReadSaved()
+        for key in saved.Clone() {
+            if (key = id)
+                saved.Delete(key)
+        }
+        saved[id] := Map("savedAt", FormatTime(, "yyyy-MM-dd HH:mm"), "windows", windows)
+        PlacementModule.WriteSaved(saved)
+        Toast.ShowToast(, "Layout Saved:", id " (" windows.Length " windows)")
+    }
+
+    ; layouts.json as written (booleans as JSON.True/False), without $schema.
+    static ReadSaved() {
         saved := Map()
         if FileExist(PlacementModule.SavedPath) {
             try saved := JSON.Parse(FileRead(PlacementModule.SavedPath, "UTF-8"))
             catch as e
                 throw ValueError("layouts.json can't be read, so it was left alone: " e.Message)
         }
-        for key in saved.Clone() {
-            if (key = id)
-                saved.Delete(key)
-        }
-        saved[id] := Map("savedAt", FormatTime(, "yyyy-MM-dd HH:mm"), "windows", windows)
-        text := JSON.Stringify(saved, { pretty: true }) "`n"
+        if !(saved is Map)
+            throw ValueError("layouts.json must hold an object, so it was left alone.")
+        if saved.Has("$schema")
+            saved.Delete("$schema")
+        return saved
+    }
+
+    ; Replaces layouts.json in one step, then reloads it and the tray menu.
+    static WriteSaved(saved) {
+        out := Map("$schema", "./layouts.schema.json")
+        for k, v in saved
+            out[k] := v
+        text := JSON.Stringify(out, { pretty: true }) "`n"
         tmp := PlacementModule.SavedPath "." A_TickCount ".tmp"
         FileOpen(tmp, "w", "UTF-8-RAW").Write(text)
         FileMove(tmp, PlacementModule.SavedPath, true)
         PlacementModule.LoadSaved()
         PlacementModule.FillLayoutMenu()
-        Toast.ShowToast(, "Layout Saved:", id " (" windows.Length " windows)")
     }
 
     ; A saved-layout entry for hwnd, or "" for windows a layout leaves out:
@@ -602,8 +699,8 @@ class PlacementModule {
         if !IsObject(mon)
             return ""
         placement := WindowPlacement.Describe(win, mon)
-        if placement.Has("keepInside")
-            placement["keepInside"] := JSON.False
+        if placement.Has("fitToArea")
+            placement["fitToArea"] := JSON.False
         placement["alwaysOnTop"] := (ex & 0x8) ? JSON.True : JSON.False
         match := Map("exe", WinGetProcessName("ahk_id " hwnd), "class", WinGetClass("ahk_id " hwnd))
         aumid := WindowMatcher.AppUserModelId(hwnd)

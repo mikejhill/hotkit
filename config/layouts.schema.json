@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hotkit saved layouts",
+  "description": "Window layouts written by layout.save and the layout editor (tray › Window Layouts › Edit Layouts…). Each property is a layout name. See docs/window-placement.md.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": {
+    "$ref": "config.schema.json#/$defs/layout"
+  }
+}

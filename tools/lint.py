@@ -14,6 +14,7 @@ Rules (ids shown in output):
   PRV002  no denylisted private terms (.private-terms file or PRIVATE_TERMS env)
   TST001  every tests/unit/*.Test.ahk is included by tests/unit/RunUnit.ahk
   CFG001  config/config.example.json parses and matches config/config.schema.json
+  CFG003  config/layouts.schema.json accepts a saved layout and rejects a bad one
   REL001  App.Version, CHANGELOG.md and version tags agree (tools/release.py check)
 """
 from __future__ import annotations
@@ -183,6 +184,29 @@ def lint_config() -> list[str]:
     ]:
         if validator.is_valid({"tray": {"icon": icon}}) != valid:
             problems.append(f"config/config.schema.json: CFG002 tray.icon {icon!r} should be {'valid' if valid else 'invalid'}")
+    problems += lint_layouts_schema(schema, jsonschema)
+    return problems
+
+
+def lint_layouts_schema(config_schema: dict, jsonschema) -> list[str]:
+    """layouts.schema.json refers to config.schema.json: a saved file must pass, a bad one fail."""
+    from referencing import Registry, Resource
+    try:
+        schema = json.loads((REPO / "config/layouts.schema.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        return [f"config: CFG003 {e}"]
+    base = "https://hotkit.invalid/config/"
+    registry = Registry().with_resource(base + "config.schema.json", Resource.from_contents(config_schema))
+    validator = jsonschema.Draft202012Validator({**schema, "$id": base + "layouts.schema.json"}, registry=registry)
+    entry = {"match": {"exe": "a.exe", "class": "C"}, "launch": "a.exe", "launchIfMissing": False, "description": "A",
+             "placement": {"monitor": 1, "at": "topLeft", "x": "0%", "y": "0%", "width": "50%", "height": "50%",
+                           "fitToArea": False, "state": "normal", "alwaysOnTop": False, "activate": True}}
+    good = {"$schema": "./layouts.schema.json", "Desk": {"savedAt": "2026-12-06 10:00", "windows": [entry]}}
+    bad = {"Desk": {"windows": [{**entry, "placement": {"fitInside": True}}]}}
+    problems = [f"config/layouts.schema.json: CFG003 {'/'.join(map(str, e.path))}: {e.message}"
+                for e in validator.iter_errors(good)]
+    if validator.is_valid(bad):
+        problems.append("config/layouts.schema.json: CFG003 an unknown placement field should be invalid")
     return problems
 
 

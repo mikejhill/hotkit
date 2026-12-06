@@ -142,10 +142,111 @@ class Placement_Tests {
         Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": 1 }').data), "must be an object")
     }
 
-    static Join(list) {
+    static Test_PreferPutsTheSavedTitleFirst() {
+        list := [1, 2, 3, 4]
+        titles := ["Inbox - Mail", "News - Edge", "Docs - Edge", "News - Edge"]
+        Assert.Equal("2,4,1,3", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "News - Edge")))
+        Assert.Equal("1,2,3,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "")))
+        Assert.Equal("1,2,3,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "news - edge")), "titles match with case")
+        Assert.Equal("3,1,2,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "Docs…")), "a cut title matches its start")
+    }
+
+    static Test_FocusIndexPrefersTheMarkedEntry() {
+        mk := (activate) => Map("placement", activate = "" ? Map() : Map("activate", activate))
+        Assert.Equal(2, PlacementModule.FocusIndex([mk(""), mk(true), mk(true)], true))
+        Assert.Equal(1, PlacementModule.FocusIndex([mk(""), mk(false)], true))
+        Assert.Equal(0, PlacementModule.FocusIndex([mk(true)], false), "the layout's activate false focuses nothing")
+        Assert.Equal(0, PlacementModule.FocusIndex([], true))
+    }
+
+    static Test_WordStartForCtrlBackspace() {
+        Assert.Equal(5, EditKeys.WordStart("Desk Main", 9))
+        Assert.Equal(5, EditKeys.WordStart("Desk Main  ", 11), "trailing spaces go with the word")
+        Assert.Equal(0, EditKeys.WordStart("Desk", 4))
+        Assert.Equal(0, EditKeys.WordStart("", 0))
+        Assert.Equal(4, EditKeys.WordStart("work--", 6), "a run of symbols is one step")
+        Assert.Equal(0, EditKeys.WordStart("work--", 4))
+        Assert.Equal(2, EditKeys.WordStart("a b c", 3), "only text before the caret counts")
+        Assert.Equal(0, EditKeys.WordStart("my_layout2", 10), "underscores and digits are word characters")
+    }
+
+    static Saved() => JSON.Parse('{ "Desk": { "savedAt": "now", "windows": [ { "match": { "exe": "a.exe" }, "launch": "a.exe", "launchIfMissing": false, "description": "A", "placement": { "monitor": 1, "state": "maximized", "activate": true } }, { "match": { "exe": "b.exe" }, "description": "B", "placement": { "monitor": 2, "at": "topLeft", "x": "0%", "y": "10%", "width": "50%", "height": "40%" } }, { "match": "ahk_exe c.exe", "placement": {} } ] }, "Other": { "windows": [ { "match": "x" } ] } }')
+
+    static Order(saved, id := "Desk") {
+        out := []
+        for e in saved[id]["windows"]
+            out.Push(LayoutEditor.Row(e)[2])
+        return Placement_Tests.Join(out)
+    }
+
+    static Test_EditorRenameAndRemove() {
+        saved := Placement_Tests.Saved()
+        Assert.Equal("Work", LayoutEditor.Rename(saved, "desk", " Work ", Map()))
+        Assert.False(saved.Has("Desk"))
+        Assert.Equal(3, saved["Work"]["windows"].Length)
+        Assert.Equal("WORK", LayoutEditor.Rename(saved, "Work", "WORK", Map()), "a change of case is a rename")
+        Assert.Throws(() => LayoutEditor.Rename(saved, "WORK", "other", Map()), "already exists")
+        Assert.Throws(() => LayoutEditor.Rename(saved, "WORK", "", Map()), "Type a new name")
+        config := Map()
+        config.CaseSense := "Off"
+        config["Cfg"] := Map()
+        Assert.Throws(() => LayoutEditor.Rename(saved, "WORK", "cfg", config), "config.json already defines")
+        Assert.Throws(() => LayoutEditor.Rename(saved, "nope", "x", Map()), "No saved layout")
+        LayoutEditor.Remove(saved, "other")
+        Assert.Equal("WORK", Placement_Tests.Join(Placement_Tests.Keys(saved)))
+    }
+
+    static Test_EditorMovesAndRemovesWindows() {
+        saved := Placement_Tests.Saved()
+        Assert.Equal(1, LayoutEditor.MoveWindow(saved, "Desk", 2, -1))
+        Assert.Equal("b.exe,a.exe,ahk_exe c.exe", Placement_Tests.Order(saved))
+        Assert.Equal(1, LayoutEditor.MoveWindow(saved, "Desk", 1, -1), "the front window stays in front")
+        Assert.Equal(3, LayoutEditor.MoveWindow(saved, "Desk", 3, 1), "the back window stays at the back")
+        Assert.Throws(() => LayoutEditor.MoveWindow(saved, "Desk", 0, 1), "Select a window")
+        LayoutEditor.RemoveWindow(saved, "Desk", 2)
+        Assert.Equal("b.exe,ahk_exe c.exe", Placement_Tests.Order(saved))
+        Assert.Throws(() => LayoutEditor.RemoveWindow(saved, "Other", 1), "at least one window")
+    }
+
+    static Test_EditorTogglesOpenIfMissing() {
+        saved := Placement_Tests.Saved()
+        Assert.True(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 1))
+        Assert.Equal(JSON.True, saved["Desk"]["windows"][1]["launchIfMissing"])
+        Assert.False(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 1))
+        Assert.Equal(JSON.False, saved["Desk"]["windows"][1]["launchIfMissing"])
+        Assert.Throws(() => LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2), "no launch command")
+    }
+
+    static Test_EditorFocusIsOneWindow() {
+        saved := Placement_Tests.Saved()
+        w := saved["Desk"]["windows"]
+        Assert.True(LayoutEditor.ToggleFocus(saved, "Desk", 3))
+        Assert.False(w[1]["placement"].Has("activate"), "only one window is focused")
+        Assert.Equal(JSON.True, w[3]["placement"]["activate"])
+        Assert.False(LayoutEditor.ToggleFocus(saved, "Desk", 3), "toggling again clears it")
+        Assert.False(w[3]["placement"].Has("activate"))
+    }
+
+    static Test_EditorRows() {
+        saved := Placement_Tests.Saved()
+        w := saved["Desk"]["windows"]
+        Assert.Equal("A|a.exe|1|maximized||No|Yes", Placement_Tests.Join(LayoutEditor.Row(w[1]), "|"))
+        Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|—|", Placement_Tests.Join(LayoutEditor.Row(w[2]), "|"))
+        Assert.Equal("ahk_exe c.exe|ahk_exe c.exe||||—|", Placement_Tests.Join(LayoutEditor.Row(w[3]), "|"))
+        Assert.Equal("rule edge|rule edge|||snap left|—|", Placement_Tests.Join(LayoutEditor.Row(Map("rule", "edge", "placement", Map("snap", "left"))), "|"))
+    }
+
+    static Keys(m) {
+        out := []
+        for k in m
+            out.Push(k)
+        return out
+    }
+
+    static Join(list, sep := ",") {
         s := ""
         for i, v in list
-            s .= (i = 1 ? "" : ",") v
+            s .= (i = 1 ? "" : sep) v
         return s
     }
 }
