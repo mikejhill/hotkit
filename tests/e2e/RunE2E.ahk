@@ -453,7 +453,7 @@ class E2E_Tests {
         Assert.Contains(text, '"e2eSaved"')
         Assert.Contains(text, other)
         Assert.Contains(text, '"$schema": "./layouts.schema.json"')
-        Assert.Contains(text, '"activate": true', "the save marks the window to focus")
+        Assert.Contains(text, '"activate": true')
         Assert.Equal(1, E2E_Tests.Count("ready"), "saving a layout must not restart Hotkit")
 
         ; The editor lists the saved layout, and Ctrl+Backspace deletes a word
