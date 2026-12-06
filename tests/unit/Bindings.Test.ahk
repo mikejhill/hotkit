@@ -734,11 +734,13 @@ class Bindings_Tests {
             '{ "keys": "<^+E", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
             '{ "keys": "~a & Space", "action": "t.a", "runAfterRelease": true },',
             '{ "keys": "*#F20", "action": "t.a", "runAfterRelease": true },',
-            '{ "keys": "b & ~Tab", "action": "t.a", "runAfterRelease": true } ] }')
+            '{ "keys": "b & ~Tab", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "^$", "action": "t.a", "runAfterRelease": true } ] }')
         Assert.Equal("E|CapsLock|LCtrl|Shift", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[1])))
         Assert.Equal("Space|a", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[2])), "custom prefix without ~")
         Assert.Equal("F20|Win", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[3])))
         Assert.Equal("Tab|b", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[4])), "custom suffix without ~")
+        Assert.Equal("$|Ctrl", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[5])), "a literal $ key stays")
     }
 
     static Test_RunAfterReleaseWaitsForRemoteKey() {
@@ -815,9 +817,20 @@ class Bindings_Tests {
             Bindings._winChordKeys := Map(GetKeyVK("F20") "|" GetKeySC("F20"), { chord: "", seen: A_TickCount })
             Assert.True(Bindings.WinChordKeyHeld("F20"), "taken by the Win-chord hook and not yet released")
             Assert.False(Bindings.WinChordKeyHeld("F21"))
+            Bindings._winChordKeys := Map("12|" GetKeySC("NumpadEnd"), { chord: "", seen: A_TickCount })
+            Assert.True(Bindings.WinChordKeyHeld(Format("sc{:03X}", GetKeySC("NumpadEnd"))), "a scan-code key matches by scan code")
         } finally {
             Bindings._winChordKeys := saved
         }
+    }
+
+    static Test_RunAfterReleaseRechecksLayer() {
+        Bindings_Tests.Load('{ "layers": ["1", "2"], "bindings": [',
+            '{ "keys": "F20", "layer": "1", "action": "t.a", "runAfterRelease": true } ] }')
+        Bindings.SetLayer("1")
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+        Bindings.SetLayer("2")
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "its layer is no longer active")
     }
 
     static JoinKeys(keys) {

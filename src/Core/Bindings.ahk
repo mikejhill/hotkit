@@ -905,7 +905,7 @@ class Bindings {
         args := spec.args
         if (spec.runAfterRelease) {
             keys := Bindings.WithRemoteKeys(Bindings.ReleaseKeys(spec))
-            simulated := Bindings.AllowsSimulated(spec)
+            simulated := !Bindings.ChecksSimulated(spec)
             state := { waiting: false, timer: "" }
             Bindings._releaseStates.Push(state)
             run := () => Bindings.StillApplies(spec) && ActionRegistry.SafeInvoke(action, args)
@@ -960,6 +960,10 @@ class Bindings {
             return false
         if (spec.whenActive != "" && !WinActive(spec.whenActive))
             return false
+        if (spec.layers.Length && !Bindings._Includes(spec.layers, Bindings.activeLayer))
+            return false
+        if (spec.HasOwnProp("yieldToRemote") && spec.yieldToRemote && RemoteSessions.IsActive())
+            return false
         if (spec.modifier != "" && Bindings.modifiers.Has(spec.modifier) && Bindings.ModifierSuspended(Bindings.modifiers[spec.modifier]))
             return false
         return spec.group = "" || Bindings.GroupEnabled(spec.group)
@@ -980,18 +984,24 @@ class Bindings {
     ; Ctrl/Shift/Alt/Win in its keys, keeping left/right ("Win" stays "Win").
     static ReleaseKeys(spec) {
         parsed := HotkeyText.Parse(spec.keys)
-        keys := [RegExReplace(parsed.key, "^[~*$]+")]
+        keys := [Bindings._StripHotkeyFlags(parsed.key)]
         modifierKey := Bindings.ModifierKey(spec)
         if (modifierKey != "")
             keys.Push(modifierKey)
         for mod in parsed.mods
-            keys.Push(RegExReplace(mod, "^[~*$]+"))
+            keys.Push(Bindings._StripHotkeyFlags(mod))
         out := []
         for key in keys {
             if (key != "" && !Bindings._Includes(out, key))
                 out.Push(key)
         }
         return out
+    }
+
+    ; "~a" -> "a", but a literal "$", "*" or "~" key stays.
+    static _StripHotkeyFlags(key) {
+        stripped := RegExReplace(key, "^[~*$]+")
+        return stripped != "" ? stripped : key
     }
 
     ; Whether a key counts as held for runAfterRelease. "Win" is either Win
@@ -1005,13 +1015,17 @@ class Bindings {
         return Bindings.WinChordKeyHeld(k)
     }
 
+    ; Matches the way Win chords are registered: a key given by scan code
+    ; alone ("sc04F") by scan code, any other by virtual key.
     static WinChordKeyHeld(k) {
-        vk := 0
-        try vk := GetKeyVK(k)
-        if !vk
+        bySc := RegExMatch(k, "i)^sc[0-9a-f]+$")
+        code := 0
+        try code := bySc ? GetKeySC(k) : GetKeyVK(k)
+        if !code
             return false
         for id, taken in Bindings._winChordKeys {
-            if (Integer(StrSplit(id, "|")[1]) = vk && A_TickCount - taken.seen <= Bindings.WinChordRepeatGapMs)
+            parts := StrSplit(id, "|")
+            if (Integer(parts[bySc ? 2 : 1]) = code && A_TickCount - taken.seen <= Bindings.WinChordRepeatGapMs)
                 return true
         }
         return false
