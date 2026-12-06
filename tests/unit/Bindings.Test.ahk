@@ -771,8 +771,10 @@ class Bindings_Tests {
             state := { waiting: false, timer: "" }
             Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
             Assert.True(state.timer != "", "waits on a timer while held")
+            timer := state.timer
+            SetTimer(timer, 0)   ; run it by hand, so the live timer can't race the test
             held := false
-            state.timer.Call()
+            timer.Call()
             Assert.Equal(1, runs.Length)
             Assert.Equal("", state.timer, "the timer is dropped once it ran")
         } finally {
