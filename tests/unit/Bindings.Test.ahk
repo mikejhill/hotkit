@@ -811,17 +811,12 @@ class Bindings_Tests {
         }
     }
 
-    static Test_RunAfterReleaseCountsInterceptedWinChordKey() {
-        saved := Bindings._winChordKeys
-        try {
-            Bindings._winChordKeys := Map(GetKeyVK("F20") "|" GetKeySC("F20"), { chord: "", seen: A_TickCount })
-            Assert.True(Bindings.WinChordKeyHeld("F20"), "taken by the Win-chord hook and not yet released")
-            Assert.False(Bindings.WinChordKeyHeld("F21"))
-            Bindings._winChordKeys := Map("12|" GetKeySC("NumpadEnd"), { chord: "", seen: A_TickCount })
-            Assert.True(Bindings.WinChordKeyHeld(Format("sc{:03X}", GetKeySC("NumpadEnd"))), "a scan-code key matches by scan code")
-        } finally {
-            Bindings._winChordKeys := saved
-        }
+    static Test_RunAfterReleaseRejectsWinChordOnModifier() {
+        problems := Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
+            '{ "keys": "#1", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "#F20", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.Equal(1, problems.Length, problems.Length ? problems[1] : "")
+        Assert.Contains(problems[1], "runAfterRelease")
     }
 
     static Test_RunAfterReleaseRechecksLayer() {
@@ -831,6 +826,16 @@ class Bindings_Tests {
         Assert.True(Bindings.StillApplies(Bindings.specs[1]))
         Bindings.SetLayer("2")
         Assert.False(Bindings.StillApplies(Bindings.specs[1]), "its layer is no longer active")
+    }
+
+    static Test_RunAfterReleaseSkipsOverriddenBinding() {
+        Bindings_Tests.Load('{ "layers": ["1", "2"], "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "F20", "layer": "2", "action": "t.b" } ] }')
+        Bindings.SetLayer("1")
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+        Bindings.SetLayer("2")
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "layer 2 overrides it")
     }
 
     static JoinKeys(keys) {

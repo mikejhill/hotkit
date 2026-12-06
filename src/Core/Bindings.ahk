@@ -479,6 +479,12 @@ class Bindings {
             if !Bindings._Includes(spec.layers, canonical)
                 spec.layers.Push(canonical)
         }
+        ; A Win chord on a modifier can be run from the SimulatedKeys hook,
+        ; whose context ends with the press (see InterceptKey).
+        if (spec.runAfterRelease && Bindings.IsWinChord(spec)) {
+            Bindings.problems.Push(source " (" keys "): 'runAfterRelease' can't be used on a Win (#) chord with a modifier.")
+            return ""
+        }
         if (spec.group != "" && !Bindings.groups.Has(spec.group))
             Bindings.DefineGroup(spec.group)
         if (spec.description = "")
@@ -962,11 +968,27 @@ class Bindings {
             return false
         if (spec.layers.Length && !Bindings._Includes(spec.layers, Bindings.activeLayer))
             return false
+        if Bindings.Overridden(spec)
+            return false
         if (spec.HasOwnProp("yieldToRemote") && spec.yieldToRemote && RemoteSessions.IsActive())
             return false
         if (spec.modifier != "" && Bindings.modifiers.Has(spec.modifier) && Bindings.ModifierSuspended(Bindings.modifiers[spec.modifier]))
             return false
         return spec.group = "" || Bindings.GroupEnabled(spec.group)
+    }
+
+    ; Whether an every-layer binding is overridden on the active layer by a
+    ; layer binding on the same keys (as Rows shows it).
+    static Overridden(spec) {
+        if spec.layers.Length
+            return false
+        for other in Bindings.specs {
+            if (other.layers.Length && Bindings._Includes(other.layers, Bindings.activeLayer)
+                && other.modifier = spec.modifier && other.group = spec.group
+                && other.whenActive = spec.whenActive && other.keys = spec.keys)
+                return true
+        }
+        return false
     }
 
     ; Drops every runAfterRelease action still waiting, without running it.
@@ -1004,31 +1026,11 @@ class Bindings {
         return stripped != "" ? stripped : key
     }
 
-    ; Whether a key counts as held for runAfterRelease. "Win" is either Win
-    ; key. A key taken for a Win chord (InterceptKey) never reached
-    ; AutoHotkey's hook, so it counts as held until its release is taken too.
+    ; Whether a key counts as held for runAfterRelease. "Win" is either Win key.
     static IsReleaseHeld(k, simulated := false) {
         if (k = "Win")
             return Bindings.IsReleaseHeld("LWin", simulated) || Bindings.IsReleaseHeld("RWin", simulated)
-        if (Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k)))
-            return true
-        return Bindings.WinChordKeyHeld(k)
-    }
-
-    ; Matches the way Win chords are registered: a key given by scan code
-    ; alone ("sc04F") by scan code, any other by virtual key.
-    static WinChordKeyHeld(k) {
-        bySc := RegExMatch(k, "i)^sc[0-9a-f]+$")
-        code := 0
-        try code := bySc ? GetKeySC(k) : GetKeyVK(k)
-        if !code
-            return false
-        for id, taken in Bindings._winChordKeys {
-            parts := StrSplit(id, "|")
-            if (Integer(parts[bySc ? 2 : 1]) = code && A_TickCount - taken.seen <= Bindings.WinChordRepeatGapMs)
-                return true
-        }
-        return false
+        return Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k))
     }
 
     ; Press runs the action once; repeats are swallowed. Releasing the key or

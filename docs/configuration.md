@@ -120,7 +120,9 @@ window gets focus, and from then on keys go to the session first. A binding
 that focuses such a window on press loses the release of its modifier key, so
 Hotkit still sees the modifier held after you let go. Set `runAfterRelease` and
 the action waits until every key of the chord is released (the key, the modifier
-key, and any Ctrl, Shift, Alt or Win in `keys`):
+key, and any Ctrl, Shift, Alt or Win in `keys`). On release it runs only if the
+binding still applies (same window, layer and group). It can't be used on a Win
+(`#`) chord with a modifier:
 
 ```jsonc
 { "modifier": "caps", "keys": "E", "action": "app.toggle", "args": ["remoteDesktop"], "runAfterRelease": true }
