@@ -59,8 +59,8 @@ class Toast {
     }
 
     ; Pure: the shared width of a toast's lines: the measured width, at least
-    ; minWidth, at most maxWidth (logical pixels).
-    static FitWidth(measured, minWidth, maxWidth) => Round(Max(minWidth, Min(measured, maxWidth)))
+    ; minWidth, at most maxWidth (logical pixels), which wins over minWidth.
+    static FitWidth(measured, minWidth, maxWidth) => Round(Max(1, Min(Max(minWidth, measured), maxWidth)))
 
     static ShowToast(options := unset, lines*) {
         ; Render a toast at lower-center with per-line configuration
@@ -167,17 +167,18 @@ class Toast {
         autoWidth := minWidth
         measure := Gui("+DPIScale")
         for spec in specs {
-            if spec.width
-                continue
+            ; Fonts carry over from line to line, so every line sets it here too.
             if (spec.name != "")
                 measure.SetFont(spec.opt, spec.name)
             else
                 measure.SetFont(spec.opt)
+            if spec.width
+                continue
             measure.Add("Text", , spec.text).GetPos(, , &w)
             autoWidth := Max(autoWidth, w + 2)
         }
         measure.Destroy()
-        autoWidth := Toast.FitWidth(autoWidth, minWidth, A_ScreenWidth * maxWidthPct * 96 / A_ScreenDPI)
+        autoWidth := Toast.FitWidth(autoWidth, minWidth, A_ScreenWidth * maxWidthPct * 96 / A_ScreenDPI - 2 * marginX)
 
         for spec in specs {
             if (spec.name != "")
