@@ -72,6 +72,8 @@ class Bindings {
     static _winChords := []
     ; "vk|sc" -> chord: keys whose press ran a Win chord, until released
     static _winChordKeys := Map()
+    ; States of runAfterRelease bindings: { waiting, timer }
+    static _releaseStates := []
     ; Replaced in tests: physical and logical key state, and the Start mask.
     static PhysicalKeyDown := (k) => GetKeyState(k, "P")
     static LogicalKeyDown := (k) => GetKeyState(k)
@@ -757,6 +759,8 @@ class Bindings {
                 try state.hook.Stop()
         }
         Bindings._latchStates := []
+        Bindings.CancelDeferred()
+        Bindings._releaseStates := []
         if (Bindings._rearmHook != "")
             try Bindings._rearmHook.Stop()
         Bindings._rearmHook := ""
@@ -903,7 +907,9 @@ class Bindings {
             keys := Bindings.WithRemoteKeys(Bindings.ReleaseKeys(spec))
             simulated := Bindings.AllowsSimulated(spec)
             state := { waiting: false, timer: "" }
-            return (*) => Bindings.RunAfterRelease(keys, state, () => ActionRegistry.SafeInvoke(action, args), simulated)
+            Bindings._releaseStates.Push(state)
+            run := () => Bindings.StillApplies(spec) && ActionRegistry.SafeInvoke(action, args)
+            return (*) => Bindings.RunAfterRelease(keys, state, run, simulated)
         }
         if (spec.waitRelease) {
             base := HotkeyText.BaseKey(spec.keys)
@@ -946,12 +952,35 @@ class Bindings {
         return true
     }
 
+    ; Whether a deferred binding may still run on release: shortcuts not
+    ; suspended, and its window, modifier suspension and group as at press.
+    ; The modifier itself is not required: it has just been released.
+    static StillApplies(spec) {
+        if A_IsSuspended
+            return false
+        if (spec.whenActive != "" && !WinActive(spec.whenActive))
+            return false
+        if (spec.modifier != "" && Bindings.modifiers.Has(spec.modifier) && Bindings.ModifierSuspended(Bindings.modifiers[spec.modifier]))
+            return false
+        return spec.group = "" || Bindings.GroupEnabled(spec.group)
+    }
+
+    ; Drops every runAfterRelease action still waiting, without running it.
+    static CancelDeferred() {
+        for state in Bindings._releaseStates {
+            if (state.timer != "")
+                try SetTimer(state.timer, 0)
+            state.timer := ""
+            state.waiting := false
+        }
+    }
+
     ; Pure: every key held to press a binding, as key names: the key, the
     ; modifier key, a custom prefix ("a & Space", without ~ * $) and the
     ; Ctrl/Shift/Alt/Win in its keys, keeping left/right ("Win" stays "Win").
     static ReleaseKeys(spec) {
         parsed := HotkeyText.Parse(spec.keys)
-        keys := [parsed.key]
+        keys := [RegExReplace(parsed.key, "^[~*$]+")]
         modifierKey := Bindings.ModifierKey(spec)
         if (modifierKey != "")
             keys.Push(modifierKey)
@@ -965,11 +994,27 @@ class Bindings {
         return out
     }
 
-    ; Whether a key counts as held for runAfterRelease. "Win" is either Win key.
+    ; Whether a key counts as held for runAfterRelease. "Win" is either Win
+    ; key. A key taken for a Win chord (InterceptKey) never reached
+    ; AutoHotkey's hook, so it counts as held until its release is taken too.
     static IsReleaseHeld(k, simulated := false) {
         if (k = "Win")
             return Bindings.IsReleaseHeld("LWin", simulated) || Bindings.IsReleaseHeld("RWin", simulated)
-        return Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k))
+        if (Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k)))
+            return true
+        return Bindings.WinChordKeyHeld(k)
+    }
+
+    static WinChordKeyHeld(k) {
+        vk := 0
+        try vk := GetKeyVK(k)
+        if !vk
+            return false
+        for id, taken in Bindings._winChordKeys {
+            if (Integer(StrSplit(id, "|")[1]) = vk && A_TickCount - taken.seen <= Bindings.WinChordRepeatGapMs)
+                return true
+        }
+        return false
     }
 
     ; Press runs the action once; repeats are swallowed. Releasing the key or
@@ -1164,6 +1209,7 @@ class Bindings {
     ; and forgets held keys, before another program gets the keyboard and
     ; their releases or next keys can't be seen.
     static EndPending() {
+        Bindings.CancelDeferred()
         for spec in Bindings.specs {
             if spec.HasOwnProp("holdState") {
                 spec.holdState.baseDown := false

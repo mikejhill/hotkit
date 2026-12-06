@@ -733,10 +733,12 @@ class Bindings_Tests {
         Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
             '{ "keys": "<^+E", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
             '{ "keys": "~a & Space", "action": "t.a", "runAfterRelease": true },',
-            '{ "keys": "*#F20", "action": "t.a", "runAfterRelease": true } ] }')
+            '{ "keys": "*#F20", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "b & ~Tab", "action": "t.a", "runAfterRelease": true } ] }')
         Assert.Equal("E|CapsLock|LCtrl|Shift", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[1])))
         Assert.Equal("Space|a", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[2])), "custom prefix without ~")
         Assert.Equal("F20|Win", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[3])))
+        Assert.Equal("Tab|b", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[4])), "custom suffix without ~")
     }
 
     static Test_RunAfterReleaseWaitsForRemoteKey() {
@@ -773,6 +775,48 @@ class Bindings_Tests {
             Assert.Equal("", state.timer, "the timer is dropped once it ran")
         } finally {
             Bindings.ReleaseHeld := saved
+        }
+    }
+
+    static Test_RunAfterReleaseSkipsWhenContextIsGone() {
+        Bindings_Tests.Load('{ "groups": { "g": {} }, "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "runAfterRelease": true, "whenActive": "ahk_exe NoSuchHotkitProcess.exe" },',
+            '{ "keys": "F21", "action": "t.a", "runAfterRelease": true, "group": "g" },',
+            '{ "keys": "F22", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "its window is no longer active")
+        Assert.True(Bindings.StillApplies(Bindings.specs[2]))
+        Bindings.SetGroup("g", false)
+        Assert.False(Bindings.StillApplies(Bindings.specs[2]), "its group was turned off")
+        Assert.True(Bindings.StillApplies(Bindings.specs[3]))
+    }
+
+    static Test_RunAfterReleaseCancelledByEndPending() {
+        saved := Bindings.ReleaseHeld
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k, *) => true
+            state := { waiting: false, timer: "" }
+            Bindings._releaseStates.Push(state)
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.True(state.waiting)
+            Bindings.EndPending()
+            Assert.False(state.waiting, "suspension drops the waiting action")
+            Assert.Equal("", state.timer)
+            Assert.Equal(0, runs.Length)
+        } finally {
+            Bindings.ReleaseHeld := saved
+            Bindings._releaseStates := []
+        }
+    }
+
+    static Test_RunAfterReleaseCountsInterceptedWinChordKey() {
+        saved := Bindings._winChordKeys
+        try {
+            Bindings._winChordKeys := Map(GetKeyVK("F20") "|" GetKeySC("F20"), { chord: "", seen: A_TickCount })
+            Assert.True(Bindings.WinChordKeyHeld("F20"), "taken by the Win-chord hook and not yet released")
+            Assert.False(Bindings.WinChordKeyHeld("F21"))
+        } finally {
+            Bindings._winChordKeys := saved
         }
     }
 
