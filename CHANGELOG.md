@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A layout restore lists windows that aren't open (and aren't set to open if missing) as "Skipped (not open)" in a normal toast instead of reporting them as problems. A window the layout should have opened but didn't is still a problem.
+
 ## [2.4.0] - 2026-12-06
 
 ### Added
