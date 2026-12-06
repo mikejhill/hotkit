@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Toasts are as wide as their longest line (up to 40% of the screen) instead of a fixed 130 pixels, so titles and paths no longer wrap mid-phrase.
+
 ## [2.5.0] - 2026-12-06
 
 ### Changed

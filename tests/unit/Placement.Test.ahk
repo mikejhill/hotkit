@@ -270,6 +270,12 @@ class Placement_Tests {
         Assert.Equal("Edge: didn't open`nSkipped (not open): Mail", t[3])
     }
 
+    static Test_ToastWidthFitsTheLongestLine() {
+        Assert.Equal(130, Toast.FitWidth(40, 130, 600), "short toasts keep the minimum width")
+        Assert.Equal(412, Toast.FitWidth(412, 130, 600), "a long line gets its own width instead of wrapping")
+        Assert.Equal(600, Toast.FitWidth(900, 130, 600), "very long lines wrap at the maximum")
+    }
+
     static Keys(m) {
         out := []
         for k in m
