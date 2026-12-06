@@ -838,6 +838,19 @@ class Bindings_Tests {
         Assert.False(Bindings.StillApplies(Bindings.specs[1]), "layer 2 overrides it")
     }
 
+    static Test_RunAfterReleaseWaitsOutALatch() {
+        Bindings_Tests.Load('{ "bindings": [ { "keys": "F20", "action": "t.a", "runAfterRelease": true } ] }')
+        state := Bindings.NewKeyState()
+        state.active := true, state.hook := { InProgress: true }
+        Bindings._latchStates.Push(state)
+        try {
+            Assert.False(Bindings.StillApplies(Bindings.specs[1]), "a waiting latch blocks it")
+        } finally {
+            Bindings._latchStates := []
+        }
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+    }
+
     static JoinKeys(keys) {
         out := ""
         for k in keys

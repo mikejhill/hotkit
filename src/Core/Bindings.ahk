@@ -970,6 +970,9 @@ class Bindings {
             return false
         if Bindings.Overridden(spec)
             return false
+        ; A waiting latch owns the next key; nothing else may take focus.
+        if (Bindings.LatchWaiting() || Bindings.RearmGate())
+            return false
         if (spec.HasOwnProp("yieldToRemote") && spec.yieldToRemote && RemoteSessions.IsActive())
             return false
         if (spec.modifier != "" && Bindings.modifiers.Has(spec.modifier) && Bindings.ModifierSuspended(Bindings.modifiers[spec.modifier]))
@@ -985,7 +988,8 @@ class Bindings {
         for other in Bindings.specs {
             if (other.layers.Length && Bindings._Includes(other.layers, Bindings.activeLayer)
                 && other.modifier = spec.modifier && other.group = spec.group
-                && other.whenActive = spec.whenActive && other.keys = spec.keys)
+                && other.whenActive = spec.whenActive && other.keys = spec.keys
+                && !(other.HasOwnProp("yieldToRemote") && other.yieldToRemote && RemoteSessions.IsActive()))
                 return true
         }
         return false
