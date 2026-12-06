@@ -58,6 +58,10 @@ class Toast {
         SetTimer(() => Toast.ShowToast_FadeStep(gui, step, interval), -interval)
     }
 
+    ; Pure: the shared width of a toast's lines: the measured width, at least
+    ; minWidth, at most maxWidth (logical pixels), which wins over minWidth.
+    static FitWidth(measured, minWidth, maxWidth) => Round(Max(1, Min(Max(minWidth, measured), maxWidth)))
+
     static ShowToast(options := unset, lines*) {
         ; Render a toast at lower-center with per-line configuration
         static LastToast := 0
@@ -70,7 +74,11 @@ class Toast {
         marginY := 16
         defaultSize := 12
         defaultColor := "E8E8E8"
-        defaultWidth := 130
+        ; Lines are as wide as the longest one (at least minWidth), up to
+        ; maxWidthPct of the screen, past which they wrap. A width option fixes it.
+        defaultWidth := 0
+        minWidth := 130
+        maxWidthPct := 0.4
         defaultAlign := "Center"
         backColor := "2D2D2D"
         opacity := Round(255 * 0.9)
@@ -90,6 +98,8 @@ class Toast {
                 defaultColor := options.color
             if options.HasProp("width")
                 defaultWidth := options.width
+            if options.HasProp("maxWidthPct")
+                maxWidthPct := options.maxWidthPct
             if options.HasProp("align")
                 defaultAlign := options.align
             if options.HasProp("backColor")
@@ -109,6 +119,7 @@ class Toast {
         newGui.MarginX := marginX
         newGui.MarginY := marginY
 
+        specs := []
         for idx, line in lines {
             text := ""
             size := defaultSize
@@ -149,16 +160,37 @@ class Toast {
             if italic
                 opt := opt " Italic"
 
-            if (name != "")
-                newGui.SetFont(opt, name)
+            specs.Push({ text: text, opt: opt, name: name, width: width, align: align, spacing: spacing })
+        }
+
+        ; Measure the lines that have no fixed width, unwrapped, in their font.
+        autoWidth := minWidth
+        measure := Gui("+DPIScale")
+        for spec in specs {
+            ; Fonts carry over from line to line, so every line sets it here too.
+            if (spec.name != "")
+                measure.SetFont(spec.opt, spec.name)
             else
-                newGui.SetFont(opt)
+                measure.SetFont(spec.opt)
+            if spec.width
+                continue
+            measure.Add("Text", , spec.text).GetPos(, , &w)
+            autoWidth := Max(autoWidth, w + 2)
+        }
+        measure.Destroy()
+        autoWidth := Toast.FitWidth(autoWidth, minWidth, A_ScreenWidth * maxWidthPct * 96 / A_ScreenDPI - 2 * marginX)
 
-            ctrlOpts := "w" width " " align
-            if (spacing && spacing > 0)
-                ctrlOpts := "y+" spacing " " ctrlOpts
+        for spec in specs {
+            if (spec.name != "")
+                newGui.SetFont(spec.opt, spec.name)
+            else
+                newGui.SetFont(spec.opt)
 
-            newGui.Add("Text", ctrlOpts, text)
+            ctrlOpts := "w" (spec.width ? spec.width : autoWidth) " " spec.align
+            if (spec.spacing && spec.spacing > 0)
+                ctrlOpts := "y+" spec.spacing " " ctrlOpts
+
+            newGui.Add("Text", ctrlOpts, spec.text)
         }
 
         Y := A_ScreenHeight - (A_ScreenHeight * bottomPct)
