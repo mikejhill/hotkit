@@ -58,6 +58,7 @@ Binding kinds:
 | --- | --- |
 | action | Hotkey runs `SafeInvoke` |
 | action + `waitRelease` | Runs, then `KeyWait` |
+| action + `runAfterRelease` | A 10 ms timer waits until the key, the modifier key and a custom prefix are all up, then runs; presses while it waits are ignored |
 | action + `onRelease` | Press runs once; a `*key` hotkey swallows repeats until the key is up; `~*key Up` or `~*<modifier key> Up`, whichever fires first, runs the release action |
 | action + `onNextKey` | Press runs once and starts an `InputHook` with every key as a suppressed end key, except Ctrl/Shift/Alt/Win and the chord keys still held (re-armed by their `~*key Up` hotkeys). The end key runs `onNextKey`, or `onCancel` for Escape, is suppressed until released, and blocks hold/latch starts until then. While a latch waits, every other binding's `HotIf` is false, because hook hotkeys see keys before `InputHook` |
 | `exclusive` | One stop callback per name in `Bindings._sessions`; a hold/latch press while one is set runs it instead of starting |

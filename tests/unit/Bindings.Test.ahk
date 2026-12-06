@@ -688,6 +688,64 @@ class Bindings_Tests {
         Assert.Equal(2, Bindings.problems.Length)
     }
 
+    static Test_RunAfterReleaseParses() {
+        problems := Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
+            '{ "keys": "E", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "F20", "action": "t.a" } ] }')
+        Assert.Equal(0, problems.Length, problems.Length ? problems[1] : "")
+        Assert.True(Bindings.specs[1].runAfterRelease)
+        Assert.False(Bindings.specs[2].runAfterRelease, "runAfterRelease defaults to false")
+    }
+
+    static Test_RunAfterReleaseRejectsOtherKinds() {
+        problems := Bindings_Tests.Load('{ "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "onRelease": "t.b", "runAfterRelease": true },',
+            '{ "keys": "F21", "gestures": { "tap": "t.a" }, "runAfterRelease": true },',
+            '{ "keys": "F22 Up", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.Equal(3, problems.Length)
+        for p in problems
+            Assert.Contains(p, "runAfterRelease")
+        Assert.Equal(0, Bindings.specs.Length)
+    }
+
+    static Test_RunAfterReleaseWaitsForEveryChordKey() {
+        saved := Bindings.ReleaseHeld
+        held := Map("E", true, "CapsLock", true)
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k) => held.Has(k) && held[k]
+            state := { waiting: false }
+            run := () => runs.Push(1)
+            Assert.False(Bindings.RunIfReleased(["E", "CapsLock"], state, run))
+            held["E"] := false
+            Assert.False(Bindings.RunIfReleased(["E", "CapsLock"], state, run), "the modifier key is still held")
+            Assert.Equal(0, runs.Length)
+            held["CapsLock"] := false
+            Assert.True(Bindings.RunIfReleased(["E", "CapsLock"], state, run))
+            Assert.Equal(1, runs.Length)
+            Assert.False(state.waiting)
+        } finally {
+            Bindings.ReleaseHeld := saved
+        }
+    }
+
+    static Test_RunAfterReleaseIgnoresPressesWhileWaiting() {
+        saved := Bindings.ReleaseHeld
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k) => false
+            state := { waiting: true }
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.Equal(0, runs.Length, "a press while waiting doesn't run again")
+            state.waiting := false
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.Equal(1, runs.Length, "runs at once when nothing is held")
+            Assert.False(state.waiting)
+        } finally {
+            Bindings.ReleaseHeld := saved
+        }
+    }
+
     static Test_GroupsDefaultToEnabled() {
         Bindings_Tests.Load('{ "groups": { "g": { "description": "Gee" } } }')
         Assert.True(Bindings.GroupEnabled("g"))

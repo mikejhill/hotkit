@@ -682,6 +682,10 @@
         "waitRelease": {
           "type": "boolean"
         },
+        "runAfterRelease": {
+          "type": "boolean",
+          "description": "Run the action once the key and the modifier key are released, not on press. For actions that focus a window that takes the keyboard (Remote Desktop), which would otherwise swallow the modifier's release."
+        },
         "allowSimulated": {
           "type": "boolean",
           "description": "Also fire when a program simulates the keys (mouse utilities, remote machines)."
