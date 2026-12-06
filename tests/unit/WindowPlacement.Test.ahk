@@ -100,10 +100,18 @@ class WindowPlacement_Tests {
         Assert.Equal("2560,360 1280x720", WindowPlacement_Tests.Rect(t))
     }
 
-    static Test_KeepInsideOffAllowsOverhang() {
+    static Test_FitToAreaOffAllowsOverhang() {
         ctx := WindowPlacement_Tests.Ctx(, { x: 10, y: 10 })
-        t := WindowPlacement.Resolve(Map("at", "mouse", "width", 200, "height", 100, "keepInside", false), ctx)
+        t := WindowPlacement.Resolve(Map("at", "mouse", "width", 200, "height", 100, "fitToArea", false), ctx)
         Assert.Equal("-90,-40 200x100", WindowPlacement_Tests.Rect(t))
+    }
+
+    static Test_KeepInsideIsTheOldNameOfFitToArea() {
+        ctx := WindowPlacement_Tests.Ctx(, { x: 10, y: 10 })
+        spec := Map("at", "mouse", "width", 200, "height", 100, "keepInside", false)
+        Assert.Equal("-90,-40 200x100", WindowPlacement_Tests.Rect(WindowPlacement.Resolve(spec, ctx)))
+        spec["fitToArea"] := true
+        Assert.Equal("0,0 200x100", WindowPlacement_Tests.Rect(WindowPlacement.Resolve(spec, ctx)), "fitToArea wins over keepInside")
     }
 
     static Test_PixelsScaleWithDpi() {
@@ -230,6 +238,7 @@ class WindowPlacement_Tests {
         Assert.Equal("25%", spec["x"])
         Assert.Equal("50%", spec["width"])
         Assert.Equal(2, spec["monitor"])
+        Assert.False(spec["fitToArea"])
         t := WindowPlacement.Resolve(spec, ctx)
         Assert.Equal("2560,360 1280x720", WindowPlacement_Tests.Rect(t))
         Assert.Equal("normal", t.state)

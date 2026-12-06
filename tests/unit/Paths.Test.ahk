@@ -22,6 +22,8 @@ class Paths_Tests {
             Assert.Equal(FileRead(dir "\src.json", "UTF-8"), FileRead(dir "\dst.json", "UTF-8"))
             Assert.True(FileExist(Paths.Schema()) != "", "the bundled schema exists")
             Assert.True(Paths.IsHotkitSchema(Paths.Schema()))
+            Assert.True(Paths.IsHotkitSchema(Paths.LayoutsSchema(), "hotkit saved layouts"))
+            Assert.False(Paths.IsHotkitSchema(Paths.LayoutsSchema()), "the layouts schema is not the config schema")
             Assert.False(Paths.IsHotkitSchema(dir "\src.json"), "another file is not ours")
             Assert.False(Paths.IsHotkitSchema(dir "\missing.json"))
             FileAppend('{ "title": "mine", "$defs": { "hk": { "title": "hotkit configuration" } } }', dir "\nested.json", "UTF-8")

@@ -57,13 +57,14 @@ class Paths {
     static RepoRoot() => Paths.Normalize(A_LineFile "\..\..\..")
     static ExampleConfig() => Paths.RepoRoot() "\config\config.example.json"
     static Schema() => Paths.RepoRoot() "\config\config.schema.json"
+    static LayoutsSchema() => Paths.RepoRoot() "\config\layouts.schema.json"
 
-    ; Whether a file is a copy of the hotkit config schema (any version): its
-    ; top-level title, not a nested one in a schema that embeds it.
-    static IsHotkitSchema(path) {
+    ; Whether a file is a copy of a hotkit schema (any version): its top-level
+    ; title, not a nested one in a schema that embeds it.
+    static IsHotkitSchema(path, title := "hotkit configuration") {
         try {
             schema := JSON.Parse(FileRead(path, "UTF-8"))
-            return schema is Map && schema.Has("title") && schema["title"] = "hotkit configuration"
+            return schema is Map && schema.Has("title") && schema["title"] = title
         }
         return false
     }

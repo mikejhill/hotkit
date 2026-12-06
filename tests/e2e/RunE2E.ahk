@@ -169,7 +169,7 @@ class E2E_Tests {
         E2E_Tests.Press(">^>!F16")
         Assert.True(WinWait(win, , 10), "overlay did not open")
         total := ListViewGetContent("Count", "SysListView321", win)
-        Assert.Equal(21, Integer(total), "one row per binding on the active layer or every layer")
+        Assert.Equal(22, Integer(total), "one row per binding on the active layer or every layer")
         ControlSetText("gesture", "Edit1", win)
         Sleep(300)
         Assert.Equal(1, Integer(ListViewGetContent("Count", "SysListView321", win)), "filter narrows rows")
@@ -452,7 +452,29 @@ class E2E_Tests {
         text := E2E_Tests.ReadShared(saved)
         Assert.Contains(text, '"e2eSaved"')
         Assert.Contains(text, other)
+        Assert.Contains(text, '"$schema": "./layouts.schema.json"')
+        Assert.Contains(text, '"activate": true')
         Assert.Equal(1, E2E_Tests.Count("ready"), "saving a layout must not restart Hotkit")
+
+        ; The editor lists the saved layout, and Ctrl+Backspace deletes a word
+        ; in its name box instead of typing a box character.
+        editor := "Window Layouts ahk_pid " E2E_Tests.AppPid()
+        E2E_Tests.Press(">^>!F14")
+        Assert.True(WinWait(editor, , 10), "layout.edit did not open the editor")
+        items := ""
+        for item in ControlGetItems("ListBox1", editor)
+            items .= item "|"
+        Assert.Contains(items, "e2eSaved")
+        Assert.Contains(items, "e2e  (config.json)")
+        WinActivate(editor)
+        WinWaitActive(editor, , 5)
+        ControlSetText("alpha beta", "Edit1", editor)
+        ControlFocus("Edit1", editor)
+        SendEvent("{End}^{Backspace}")
+        Sleep(300)
+        Assert.Equal("alpha ", ControlGetText("Edit1", editor))
+        SendEvent("{Escape}")
+        Assert.True(WinWaitClose(editor, , 10), "Esc should close the editor")
     }
 
     static DescribeStack() {

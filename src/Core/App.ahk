@@ -173,14 +173,18 @@ class App {
             ; editors use "$schema": "./config.schema.json" with no network access
             ; (VS Code asks before loading a schema from an untrusted web domain).
             ; A file of that name that isn't a hotkit schema is left alone.
-            target := dir "\config.schema.json"
-            try {
-                if (target = path || (FileExist(target) && !Paths.IsHotkitSchema(target)))
-                    StatusLog.Warn("not updating " target ": it isn't a hotkit schema copy")
-                else
-                    Paths.SyncCopy(Paths.Schema(), target)
-            } catch as e {
-                StatusLog.Warn("could not copy config.schema.json: " e.Message)
+            ; layouts.schema.json, for layouts.json, refers to config.schema.json.
+            for schema in [{ name: "config.schema.json", source: Paths.Schema(), title: "hotkit configuration" },
+                    { name: "layouts.schema.json", source: Paths.LayoutsSchema(), title: "hotkit saved layouts" }] {
+                target := dir "\" schema.name
+                try {
+                    if (target = path || (FileExist(target) && !Paths.IsHotkitSchema(target, schema.title)))
+                        StatusLog.Warn("not updating " target ": it isn't a hotkit schema copy")
+                    else
+                        Paths.SyncCopy(schema.source, target)
+                } catch as e {
+                    StatusLog.Warn("could not copy " schema.name ": " e.Message)
+                }
             }
         }
         App.Config := Config.FromFile(path)
@@ -288,6 +292,7 @@ class App {
             }
         }
         ShortcutOsd.ConfigPath := App.ConfigPath
+        EditKeys.Install()  ; Ctrl+Backspace in Hotkit's own text boxes
         Tray.Build(cfg, menus)
         Tray.Version := App.Version
         Tray.AddStatus(() => Bindings.activeLayer != "" ? Bindings.layers[Bindings.activeLayer].label : "")

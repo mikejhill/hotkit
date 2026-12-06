@@ -119,6 +119,7 @@ pass `args` as a JSON array in the order listed under **Arguments**
 
 | Action | Arguments | Description |
 | --- | --- | --- |
+| `layout.edit` |  | Open the window layout editor |
 | `layout.restore` | layout id | Restore a window layout |
 | `layout.save` | layout id | Save the open windows as a layout |
 | `placement.apply` | rule id or rule object | Place a rule's windows, launching them if the rule allows |
