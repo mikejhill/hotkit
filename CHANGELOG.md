@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-06
+
 ### Added
 - Layout editor (tray › *Window Layouts* › *Edit Layouts…*, or the `layout.edit` action): update a saved layout from the open windows, rename, delete, or restore it, reorder its windows, and choose which windows open when missing and which one is focused.
 - A layout can name the window to focus after a restore: `"activate": true` in that entry's placement. `layout.save` marks the window that was active.
