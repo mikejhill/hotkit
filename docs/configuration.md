@@ -96,6 +96,7 @@ promotion silently do nothing. Pass `--allow-virtualized` to start anyway.
 | `group` | Only active while that group is enabled |
 | `whenActive` | WinTitle; only active while a matching window is focused |
 | `waitRelease` | Run once per press; ignore key repeat until release |
+| `runAfterRelease` | Run once the key and the modifier key are released, not on press (see below) |
 | `allowSimulated` | Also fire when a program simulates the keys (see [Simulated keys](#simulated-keys)) |
 | `onRelease` | Action to run when the key, or the binding's modifier key, is released (press-and-hold) |
 | `onNextKey` | Action to run on the next press of any other key, which is consumed (see below) |
@@ -111,6 +112,21 @@ Two bindings conflict when they share keys, modifier, group and `whenActive`
 and can be live on the same layer. Both are reported and the later one is
 skipped. A binding limited to layers and one on every layer don't conflict: on
 those layers, the layer binding wins.
+
+### Run After Release
+
+Remote Desktop and similar clients install their own keyboard hook when their
+window gets focus, and from then on keys go to the session first. A binding
+that focuses such a window on press loses the release of its modifier key, so
+Hotkit still sees the modifier held after you let go. Set `runAfterRelease` and
+the action waits until every key of the chord is released (the key, the modifier
+key, and any Ctrl, Shift, Alt or Win in `keys`). On release it runs only if the
+binding still applies (same window, layer and group). It can't be used on a Win
+(`#`) chord with a modifier:
+
+```jsonc
+{ "modifier": "caps", "keys": "E", "action": "app.toggle", "args": ["remoteDesktop"], "runAfterRelease": true }
+```
 
 ### Hold and Press-Then-Next-Key
 

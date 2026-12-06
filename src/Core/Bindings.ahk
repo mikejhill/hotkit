@@ -72,9 +72,14 @@ class Bindings {
     static _winChords := []
     ; "vk|sc" -> chord: keys whose press ran a Win chord, until released
     static _winChordKeys := Map()
+    ; States of runAfterRelease bindings: { waiting, timer }
+    static _releaseStates := []
     ; Replaced in tests: physical and logical key state, and the Start mask.
     static PhysicalKeyDown := (k) => GetKeyState(k, "P")
     static LogicalKeyDown := (k) => GetKeyState(k)
+    ; Whether a key counts as held for runAfterRelease (replaced in tests).
+    static ReleaseHeld := (k, simulated := false) => Bindings.IsReleaseHeld(k, simulated)
+    static ReleasePollMs := 10
     static SendWinMask := (*) => (DllCall("keybd_event", "uchar", 0xE8, "uchar", 0, "uint", 0, "uptr", 0),
         DllCall("keybd_event", "uchar", 0xE8, "uchar", 0, "uint", 2, "uptr", 0))
     static WinChordRepeatGapMs := 1500
@@ -400,6 +405,7 @@ class Bindings {
             group: MapGet(raw, "group", ""),
             whenActive: MapGet(raw, "whenActive", ""),
             waitRelease: !!MapGet(raw, "waitRelease", false),
+            runAfterRelease: !!MapGet(raw, "runAfterRelease", false),
             allowSimulated: !!MapGet(raw, "allowSimulated", false),
             yieldToRemote: !!MapGet(raw, "yieldToRemote", false),
             exclusive: Bindings._Name(MapGet(raw, "exclusive", "")),
@@ -441,6 +447,10 @@ class Bindings {
                 throw ValueError("'exclusive' needs 'onRelease' or 'onNextKey'.")
             if (spec.kind = "latch" && HotkeyText.Parse(keys).up)
                 throw ValueError("'onNextKey' needs a key-down hotkey, not UP.")
+            if (spec.runAfterRelease && spec.kind != "action")
+                throw ValueError("'runAfterRelease' can't be combined with 'gestures', 'onRelease' or 'onNextKey'.")
+            if (spec.runAfterRelease && HotkeyText.Parse(keys).up)
+                throw ValueError("'runAfterRelease' needs a key-down hotkey, not UP.")
         } catch as e {
             Bindings.problems.Push(source " (" keys "): " e.Message)
             return ""
@@ -468,6 +478,12 @@ class Bindings {
             canonical := Bindings.layers[String(name)].name
             if !Bindings._Includes(spec.layers, canonical)
                 spec.layers.Push(canonical)
+        }
+        ; A Win chord on a modifier can be run from the SimulatedKeys hook,
+        ; whose context ends with the press (see InterceptKey).
+        if (spec.runAfterRelease && Bindings.IsWinChord(spec)) {
+            Bindings.problems.Push(source " (" keys "): 'runAfterRelease' can't be used on a Win (#) chord with a modifier.")
+            return ""
         }
         if (spec.group != "" && !Bindings.groups.Has(spec.group))
             Bindings.DefineGroup(spec.group)
@@ -749,6 +765,8 @@ class Bindings {
                 try state.hook.Stop()
         }
         Bindings._latchStates := []
+        Bindings.CancelDeferred()
+        Bindings._releaseStates := []
         if (Bindings._rearmHook != "")
             try Bindings._rearmHook.Stop()
         Bindings._rearmHook := ""
@@ -891,11 +909,132 @@ class Bindings {
         }
         action := spec.action
         args := spec.args
+        if (spec.runAfterRelease) {
+            keys := Bindings.WithRemoteKeys(Bindings.ReleaseKeys(spec))
+            simulated := !Bindings.ChecksSimulated(spec)
+            state := { waiting: false, timer: "" }
+            Bindings._releaseStates.Push(state)
+            run := () => Bindings.StillApplies(spec) && ActionRegistry.SafeInvoke(action, args)
+            return (*) => Bindings.RunAfterRelease(keys, state, run, simulated)
+        }
         if (spec.waitRelease) {
             base := HotkeyText.BaseKey(spec.keys)
             return (*) => (ActionRegistry.SafeInvoke(action, args), KeyWait(base))
         }
         return (*) => ActionRegistry.SafeInvoke(action, args)
+    }
+
+    ; Runs `run` once every key in `keys` is released; presses (and repeats)
+    ; while it waits are ignored. For actions that focus a window whose own
+    ; keyboard hook takes the keys from then on, such as Remote Desktop: run
+    ; on press, the release of the modifier would go to that window and the
+    ; modifier would stay held for Hotkit. With simulated (allowSimulated), a
+    ; key another program holds down counts as held too.
+    static RunAfterRelease(keys, state, run, simulated := false) {
+        if (state.waiting)
+            return
+        state.waiting := true
+        if Bindings.RunIfReleased(keys, state, run, simulated)
+            return
+        ; A bound method, not a closure that refers to itself: state.timer is
+        ; cleared on completion, so nothing keeps the callback alive after.
+        state.timer := ObjBindMethod(Bindings, "RunIfReleased", keys, state, run, simulated)
+        SetTimer(state.timer, Bindings.ReleasePollMs)
+    }
+
+    ; Returns true (and runs) once no key in `keys` is held.
+    static RunIfReleased(keys, state, run, simulated := false) {
+        held := Bindings.ReleaseHeld
+        for k in keys {
+            if held(k, simulated)
+                return false
+        }
+        if (state.HasOwnProp("timer") && state.timer != "") {
+            SetTimer(state.timer, 0)
+            state.timer := ""
+        }
+        state.waiting := false
+        run()
+        return true
+    }
+
+    ; Whether a deferred binding may still run on release: shortcuts not
+    ; suspended, and its window, modifier suspension and group as at press.
+    ; The modifier itself is not required: it has just been released.
+    static StillApplies(spec) {
+        if A_IsSuspended
+            return false
+        if (spec.whenActive != "" && !WinActive(spec.whenActive))
+            return false
+        if (spec.layers.Length && !Bindings._Includes(spec.layers, Bindings.activeLayer))
+            return false
+        if Bindings.Overridden(spec)
+            return false
+        ; A waiting latch owns the next key; nothing else may take focus.
+        if (Bindings.LatchWaiting() || Bindings.RearmGate())
+            return false
+        if (spec.HasOwnProp("yieldToRemote") && spec.yieldToRemote && RemoteSessions.IsActive())
+            return false
+        if (spec.modifier != "" && Bindings.modifiers.Has(spec.modifier) && Bindings.ModifierSuspended(Bindings.modifiers[spec.modifier]))
+            return false
+        return spec.group = "" || Bindings.GroupEnabled(spec.group)
+    }
+
+    ; Whether an every-layer binding is overridden on the active layer by a
+    ; layer binding on the same keys (as Rows shows it).
+    static Overridden(spec) {
+        if spec.layers.Length
+            return false
+        for other in Bindings.specs {
+            if (other.layers.Length && Bindings._Includes(other.layers, Bindings.activeLayer)
+                && other.modifier = spec.modifier && other.group = spec.group
+                && other.whenActive = spec.whenActive && other.keys = spec.keys
+                && !(other.HasOwnProp("yieldToRemote") && other.yieldToRemote && RemoteSessions.IsActive()))
+                return true
+        }
+        return false
+    }
+
+    ; Drops every runAfterRelease action still waiting, without running it.
+    static CancelDeferred() {
+        for state in Bindings._releaseStates {
+            if (state.timer != "")
+                try SetTimer(state.timer, 0)
+            state.timer := ""
+            state.waiting := false
+        }
+    }
+
+    ; Pure: every key held to press a binding, as key names: the key, the
+    ; modifier key, a custom prefix ("a & Space", without ~ * $) and the
+    ; Ctrl/Shift/Alt/Win in its keys, keeping left/right ("Win" stays "Win").
+    static ReleaseKeys(spec) {
+        parsed := HotkeyText.Parse(spec.keys)
+        keys := [Bindings._StripHotkeyFlags(parsed.key)]
+        modifierKey := Bindings.ModifierKey(spec)
+        if (modifierKey != "")
+            keys.Push(modifierKey)
+        for mod in parsed.mods
+            keys.Push(Bindings._StripHotkeyFlags(mod))
+        out := []
+        for key in keys {
+            if (key != "" && !Bindings._Includes(out, key))
+                out.Push(key)
+        }
+        return out
+    }
+
+    ; "~a" -> "a", but a literal "$", "*" or "~" key stays.
+    static _StripHotkeyFlags(key) {
+        stripped := RegExReplace(key, "^[~*$]+")
+        return stripped != "" ? stripped : key
+    }
+
+    ; Whether a key counts as held for runAfterRelease. "Win" is either Win key.
+    static IsReleaseHeld(k, simulated := false) {
+        if (k = "Win")
+            return Bindings.IsReleaseHeld("LWin", simulated) || Bindings.IsReleaseHeld("RWin", simulated)
+        return Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k))
     }
 
     ; Press runs the action once; repeats are swallowed. Releasing the key or
@@ -1090,6 +1229,7 @@ class Bindings {
     ; and forgets held keys, before another program gets the keyboard and
     ; their releases or next keys can't be seen.
     static EndPending() {
+        Bindings.CancelDeferred()
         for spec in Bindings.specs {
             if spec.HasOwnProp("holdState") {
                 spec.holdState.baseDown := false

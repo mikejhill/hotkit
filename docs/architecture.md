@@ -58,6 +58,7 @@ Binding kinds:
 | --- | --- |
 | action | Hotkey runs `SafeInvoke` |
 | action + `waitRelease` | Runs, then `KeyWait` |
+| action + `runAfterRelease` | A 10 ms timer (a bound method kept on the binding's state and dropped when done) waits until every chord key is up: the key, the modifier key and its `remoteKey`, a custom prefix, and the Ctrl/Shift/Alt/Win in `keys` (logical state too when the binding accepts simulated keys), then runs if the binding still applies (`StillApplies`: not suspended, window, layer and not overridden, group, `yieldToRemote`); presses while it waits are ignored, and `EndPending` drops a waiting action. Rejected on Win chords with a modifier, which `InterceptKey` may run |
 | action + `onRelease` | Press runs once; a `*key` hotkey swallows repeats until the key is up; `~*key Up` or `~*<modifier key> Up`, whichever fires first, runs the release action |
 | action + `onNextKey` | Press runs once and starts an `InputHook` with every key as a suppressed end key, except Ctrl/Shift/Alt/Win and the chord keys still held (re-armed by their `~*key Up` hotkeys). The end key runs `onNextKey`, or `onCancel` for Escape, is suppressed until released, and blocks hold/latch starts until then. While a latch waits, every other binding's `HotIf` is false, because hook hotkeys see keys before `InputHook` |
 | `exclusive` | One stop callback per name in `Bindings._sessions`; a hold/latch press while one is set runs it instead of starting |

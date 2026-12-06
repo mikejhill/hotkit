@@ -688,6 +688,195 @@ class Bindings_Tests {
         Assert.Equal(2, Bindings.problems.Length)
     }
 
+    static Test_RunAfterReleaseParses() {
+        problems := Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
+            '{ "keys": "E", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "F20", "action": "t.a" } ] }')
+        Assert.Equal(0, problems.Length, problems.Length ? problems[1] : "")
+        Assert.True(Bindings.specs[1].runAfterRelease)
+        Assert.False(Bindings.specs[2].runAfterRelease, "runAfterRelease defaults to false")
+    }
+
+    static Test_RunAfterReleaseRejectsOtherKinds() {
+        problems := Bindings_Tests.Load('{ "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "onRelease": "t.b", "runAfterRelease": true },',
+            '{ "keys": "F21", "gestures": { "tap": "t.a" }, "runAfterRelease": true },',
+            '{ "keys": "F22 Up", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.Equal(3, problems.Length)
+        for p in problems
+            Assert.Contains(p, "runAfterRelease")
+        Assert.Equal(0, Bindings.specs.Length)
+    }
+
+    static Test_RunAfterReleaseWaitsForEveryChordKey() {
+        saved := Bindings.ReleaseHeld
+        held := Map("E", true, "CapsLock", true)
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k, *) => held.Has(k) && held[k]
+            state := { waiting: false }
+            run := () => runs.Push(1)
+            Assert.False(Bindings.RunIfReleased(["E", "CapsLock"], state, run))
+            held["E"] := false
+            Assert.False(Bindings.RunIfReleased(["E", "CapsLock"], state, run), "the modifier key is still held")
+            Assert.Equal(0, runs.Length)
+            held["CapsLock"] := false
+            Assert.True(Bindings.RunIfReleased(["E", "CapsLock"], state, run))
+            Assert.Equal(1, runs.Length)
+            Assert.False(state.waiting)
+        } finally {
+            Bindings.ReleaseHeld := saved
+        }
+    }
+
+    static Test_RunAfterReleaseKeysCoverTheWholeChord() {
+        Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
+            '{ "keys": "<^+E", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "~a & Space", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "*#F20", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "b & ~Tab", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "^$", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.Equal("E|CapsLock|LCtrl|Shift", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[1])))
+        Assert.Equal("Space|a", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[2])), "custom prefix without ~")
+        Assert.Equal("F20|Win", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[3])))
+        Assert.Equal("Tab|b", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[4])), "custom suffix without ~")
+        Assert.Equal("$|Ctrl", Bindings_Tests.JoinKeys(Bindings.ReleaseKeys(Bindings.specs[5])), "a literal $ key stays")
+    }
+
+    static Test_RunAfterReleaseWaitsForRemoteKey() {
+        Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock", "remoteKey": "F18" } }, "bindings": [',
+            '{ "keys": "E", "modifier": "caps", "action": "t.a", "runAfterRelease": true } ] }')
+        keys := Bindings.WithRemoteKeys(Bindings.ReleaseKeys(Bindings.specs[1]))
+        Assert.Equal("E|CapsLock|F18", Bindings_Tests.JoinKeys(keys))
+    }
+
+    static Test_RunAfterReleaseCountsSimulatedHolds() {
+        saved := Bindings.LogicalKeyDown
+        try {
+            Bindings.LogicalKeyDown := (k) => k = "F20"
+            Assert.True(Bindings.IsReleaseHeld("F20", true), "a simulated hold counts with allowSimulated")
+            Bindings.LogicalKeyDown := (k) => k = "RWin"
+            Assert.True(Bindings.IsReleaseHeld("Win", true), "Win is either Win key")
+        } finally {
+            Bindings.LogicalKeyDown := saved
+        }
+    }
+
+    static Test_RunAfterReleaseClearsItsTimer() {
+        saved := Bindings.ReleaseHeld
+        held := true
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k, *) => held
+            state := { waiting: false, timer: "" }
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.True(state.timer != "", "waits on a timer while held")
+            timer := state.timer
+            SetTimer(timer, 0)   ; run it by hand, so the live timer can't race the test
+            held := false
+            timer.Call()
+            Assert.Equal(1, runs.Length)
+            Assert.Equal("", state.timer, "the timer is dropped once it ran")
+        } finally {
+            Bindings.ReleaseHeld := saved
+        }
+    }
+
+    static Test_RunAfterReleaseSkipsWhenContextIsGone() {
+        Bindings_Tests.Load('{ "groups": { "g": {} }, "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "runAfterRelease": true, "whenActive": "ahk_exe NoSuchHotkitProcess.exe" },',
+            '{ "keys": "F21", "action": "t.a", "runAfterRelease": true, "group": "g" },',
+            '{ "keys": "F22", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "its window is no longer active")
+        Assert.True(Bindings.StillApplies(Bindings.specs[2]))
+        Bindings.SetGroup("g", false)
+        Assert.False(Bindings.StillApplies(Bindings.specs[2]), "its group was turned off")
+        Assert.True(Bindings.StillApplies(Bindings.specs[3]))
+    }
+
+    static Test_RunAfterReleaseCancelledByEndPending() {
+        saved := Bindings.ReleaseHeld
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k, *) => true
+            state := { waiting: false, timer: "" }
+            Bindings._releaseStates.Push(state)
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.True(state.waiting)
+            Bindings.EndPending()
+            Assert.False(state.waiting, "suspension drops the waiting action")
+            Assert.Equal("", state.timer)
+            Assert.Equal(0, runs.Length)
+        } finally {
+            Bindings.ReleaseHeld := saved
+            Bindings._releaseStates := []
+        }
+    }
+
+    static Test_RunAfterReleaseRejectsWinChordOnModifier() {
+        problems := Bindings_Tests.Load('{ "modifiers": { "caps": { "key": "CapsLock" } }, "bindings": [',
+            '{ "keys": "#1", "modifier": "caps", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "#F20", "action": "t.a", "runAfterRelease": true } ] }')
+        Assert.Equal(1, problems.Length, problems.Length ? problems[1] : "")
+        Assert.Contains(problems[1], "runAfterRelease")
+    }
+
+    static Test_RunAfterReleaseRechecksLayer() {
+        Bindings_Tests.Load('{ "layers": ["1", "2"], "bindings": [',
+            '{ "keys": "F20", "layer": "1", "action": "t.a", "runAfterRelease": true } ] }')
+        Bindings.SetLayer("1")
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+        Bindings.SetLayer("2")
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "its layer is no longer active")
+    }
+
+    static Test_RunAfterReleaseSkipsOverriddenBinding() {
+        Bindings_Tests.Load('{ "layers": ["1", "2"], "bindings": [',
+            '{ "keys": "F20", "action": "t.a", "runAfterRelease": true },',
+            '{ "keys": "F20", "layer": "2", "action": "t.b" } ] }')
+        Bindings.SetLayer("1")
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+        Bindings.SetLayer("2")
+        Assert.False(Bindings.StillApplies(Bindings.specs[1]), "layer 2 overrides it")
+    }
+
+    static Test_RunAfterReleaseWaitsOutALatch() {
+        Bindings_Tests.Load('{ "bindings": [ { "keys": "F20", "action": "t.a", "runAfterRelease": true } ] }')
+        state := Bindings.NewKeyState()
+        state.active := true, state.hook := { InProgress: true }
+        Bindings._latchStates.Push(state)
+        try {
+            Assert.False(Bindings.StillApplies(Bindings.specs[1]), "a waiting latch blocks it")
+        } finally {
+            Bindings._latchStates := []
+        }
+        Assert.True(Bindings.StillApplies(Bindings.specs[1]))
+    }
+
+    static JoinKeys(keys) {
+        out := ""
+        for k in keys
+            out .= (out = "" ? "" : "|") k
+        return out
+    }
+
+    static Test_RunAfterReleaseIgnoresPressesWhileWaiting() {
+        saved := Bindings.ReleaseHeld
+        runs := []
+        try {
+            Bindings.ReleaseHeld := (k, *) => false
+            state := { waiting: true, timer: "" }
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.Equal(0, runs.Length, "a press while waiting doesn't run again")
+            state.waiting := false
+            Bindings.RunAfterRelease(["E"], state, () => runs.Push(1))
+            Assert.Equal(1, runs.Length, "runs at once when nothing is held")
+            Assert.False(state.waiting)
+        } finally {
+            Bindings.ReleaseHeld := saved
+        }
+    }
+
     static Test_GroupsDefaultToEnabled() {
         Bindings_Tests.Load('{ "groups": { "g": { "description": "Gee" } } }')
         Assert.True(Bindings.GroupEnabled("g"))

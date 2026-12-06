@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-06
+
+### Added
+- Binding option `runAfterRelease`: the action runs once the key and the modifier key are released, not on press. Use it for bindings that focus Remote Desktop or another window that takes the keyboard, which otherwise swallows the release of CapsLock and leaves the Caps modifier held in Hotkit.
+
 ## [2.2.0] - 2026-12-04
 
 ### Changed
