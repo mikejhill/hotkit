@@ -119,7 +119,8 @@ Remote Desktop and similar clients install their own keyboard hook when their
 window gets focus, and from then on keys go to the session first. A binding
 that focuses such a window on press loses the release of its modifier key, so
 Hotkit still sees the modifier held after you let go. Set `runAfterRelease` and
-the action waits until the key and the modifier key are both released:
+the action waits until every key of the chord is released (the key, the modifier
+key, and any Ctrl, Shift, Alt or Win in `keys`):
 
 ```jsonc
 { "modifier": "caps", "keys": "E", "action": "app.toggle", "args": ["remoteDesktop"], "runAfterRelease": true }

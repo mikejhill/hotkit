@@ -76,7 +76,7 @@ class Bindings {
     static PhysicalKeyDown := (k) => GetKeyState(k, "P")
     static LogicalKeyDown := (k) => GetKeyState(k)
     ; Whether a key counts as held for runAfterRelease (replaced in tests).
-    static ReleaseHeld := (k) => Bindings.HeldKey(k)
+    static ReleaseHeld := (k, simulated := false) => Bindings.IsReleaseHeld(k, simulated)
     static ReleasePollMs := 10
     static SendWinMask := (*) => (DllCall("keybd_event", "uchar", 0xE8, "uchar", 0, "uint", 0, "uptr", 0),
         DllCall("keybd_event", "uchar", 0xE8, "uchar", 0, "uint", 2, "uptr", 0))
@@ -900,9 +900,10 @@ class Bindings {
         action := spec.action
         args := spec.args
         if (spec.runAfterRelease) {
-            keys := Bindings.ChordKeys(spec)
-            state := { waiting: false }
-            return (*) => Bindings.RunAfterRelease(keys, state, () => ActionRegistry.SafeInvoke(action, args))
+            keys := Bindings.WithRemoteKeys(Bindings.ReleaseKeys(spec))
+            simulated := Bindings.AllowsSimulated(spec)
+            state := { waiting: false, timer: "" }
+            return (*) => Bindings.RunAfterRelease(keys, state, () => ActionRegistry.SafeInvoke(action, args), simulated)
         }
         if (spec.waitRelease) {
             base := HotkeyText.BaseKey(spec.keys)
@@ -911,31 +912,64 @@ class Bindings {
         return (*) => ActionRegistry.SafeInvoke(action, args)
     }
 
-    ; Runs `run` once every key in `keys` (the chord: key, modifier key) is
-    ; released; presses (and repeats) while it waits are ignored. For actions
-    ; that focus a window whose own keyboard hook takes the keys from then on,
-    ; such as Remote Desktop: run on press, the release of the modifier would
-    ; go to that window and the modifier would stay held for Hotkit.
-    static RunAfterRelease(keys, state, run) {
+    ; Runs `run` once every key in `keys` is released; presses (and repeats)
+    ; while it waits are ignored. For actions that focus a window whose own
+    ; keyboard hook takes the keys from then on, such as Remote Desktop: run
+    ; on press, the release of the modifier would go to that window and the
+    ; modifier would stay held for Hotkit. With simulated (allowSimulated), a
+    ; key another program holds down counts as held too.
+    static RunAfterRelease(keys, state, run, simulated := false) {
         if (state.waiting)
             return
         state.waiting := true
-        check := () => Bindings.RunIfReleased(keys, state, run, check)
-        if !Bindings.RunIfReleased(keys, state, run)
-            SetTimer(check, Bindings.ReleasePollMs)
+        if Bindings.RunIfReleased(keys, state, run, simulated)
+            return
+        ; A bound method, not a closure that refers to itself: state.timer is
+        ; cleared on completion, so nothing keeps the callback alive after.
+        state.timer := ObjBindMethod(Bindings, "RunIfReleased", keys, state, run, simulated)
+        SetTimer(state.timer, Bindings.ReleasePollMs)
     }
 
     ; Returns true (and runs) once no key in `keys` is held.
-    static RunIfReleased(keys, state, run, timer := "") {
+    static RunIfReleased(keys, state, run, simulated := false) {
+        held := Bindings.ReleaseHeld
         for k in keys {
-            if Bindings.ReleaseHeld.Call(k)
+            if held(k, simulated)
                 return false
         }
-        if (timer != "")
-            SetTimer(timer, 0)
+        if (state.HasOwnProp("timer") && state.timer != "") {
+            SetTimer(state.timer, 0)
+            state.timer := ""
+        }
         state.waiting := false
         run()
         return true
+    }
+
+    ; Pure: every key held to press a binding, as key names: the key, the
+    ; modifier key, a custom prefix ("a & Space", without ~ * $) and the
+    ; Ctrl/Shift/Alt/Win in its keys, keeping left/right ("Win" stays "Win").
+    static ReleaseKeys(spec) {
+        parsed := HotkeyText.Parse(spec.keys)
+        keys := [parsed.key]
+        modifierKey := Bindings.ModifierKey(spec)
+        if (modifierKey != "")
+            keys.Push(modifierKey)
+        for mod in parsed.mods
+            keys.Push(RegExReplace(mod, "^[~*$]+"))
+        out := []
+        for key in keys {
+            if (key != "" && !Bindings._Includes(out, key))
+                out.Push(key)
+        }
+        return out
+    }
+
+    ; Whether a key counts as held for runAfterRelease. "Win" is either Win key.
+    static IsReleaseHeld(k, simulated := false) {
+        if (k = "Win")
+            return Bindings.IsReleaseHeld("LWin", simulated) || Bindings.IsReleaseHeld("RWin", simulated)
+        return Bindings.HeldKey(k) || (simulated && Bindings.LogicalKeyDown.Call(k))
     }
 
     ; Press runs the action once; repeats are swallowed. Releasing the key or
