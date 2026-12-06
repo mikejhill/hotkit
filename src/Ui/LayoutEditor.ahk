@@ -15,6 +15,9 @@ class LayoutEditor {
     static SaveGui := ""
     static Title := "Window Layouts"
     static Ids := []
+    ; The selected layout's windows as listed, to catch layouts.json changing
+    ; underneath (Edit File) before an edit by list position.
+    static Shown := ""
 
     ; ---------------- Editing rules (pure)          ------------------------------
 
@@ -60,6 +63,8 @@ class LayoutEditor {
             throw ValueError("A saved layout named '" other "' already exists.")
         if configLayouts.Has(newId)
             throw ValueError("config.json already defines a layout named '" newId "'.")
+        if (newId = "$schema")
+            throw ValueError("$schema is reserved in layouts.json.")
         layout := saved[key]
         saved.Delete(key)
         saved[newId] := layout
@@ -94,10 +99,11 @@ class LayoutEditor {
         windows.RemoveAt(index)
     }
 
-    ; Flips launchIfMissing; returns the new value.
-    static ToggleOpenIfMissing(saved, id, index) {
+    ; Flips launchIfMissing; returns the new value. launch is the entry's
+    ; launch command, which may come from the rule it refers to.
+    static ToggleOpenIfMissing(saved, id, index, launch := unset) {
         entry := LayoutEditor._Entry(saved, id, index)
-        if (MapGet(entry, "launch", "") = "")
+        if (IsSet(launch) ? launch : MapGet(entry, "launch", "")) = ""
             throw ValueError("This window has no launch command, so it can't be opened.")
         on := !LayoutEditor.IsOn(MapGet(entry, "launchIfMissing", false))
         entry["launchIfMissing"] := on ? JSON.True : JSON.False
@@ -106,14 +112,18 @@ class LayoutEditor {
 
     ; Makes a window the one focused on restore, or clears it if it already
     ; is (the frontmost window is focused then); returns whether it is now.
+    ; Marking a window turns on the layout's activate if it was off.
     static ToggleFocus(saved, id, index) {
         entry := LayoutEditor._Entry(saved, id, index)
+        layout := LayoutEditor._Layout(saved, id)
         on := !LayoutEditor.IsOn(MapGet(MapGet(entry, "placement", Map()), "activate", false))
         for e in LayoutEditor._Layout(saved, id)["windows"] {
             if (e is Map && MapGet(e, "placement", "") is Map && e["placement"].Has("activate"))
                 e["placement"].Delete("activate")
         }
         if on {
+            if layout.Has("activate")
+                layout.Delete("activate")
             if !(MapGet(entry, "placement", "") is Map)
                 entry["placement"] := Map()
             entry["placement"]["activate"] := JSON.True
@@ -122,8 +132,9 @@ class LayoutEditor {
     }
 
     ; The list's columns for one entry (raw or resolved): window, app,
-    ; monitor, state, position and size, open if missing, focus.
-    static Row(entry) {
+    ; monitor, state, position and size, open if missing, focus. launch
+    ; overrides the entry's own (for one that refers to a rule).
+    static Row(entry, launch := unset) {
         p := MapGet(entry, "placement", Map())
         p := p is Map ? p : Map()
         match := MapGet(entry, "match", "")
@@ -141,7 +152,7 @@ class LayoutEditor {
             else if (p.Has("x") || p.Has("y") || p.Has("width") || p.Has("height"))
                 pos := MapGet(p, "x", "·") ", " MapGet(p, "y", "·") "  " MapGet(p, "width", "·") " × " MapGet(p, "height", "·")
         }
-        open := MapGet(entry, "launch", "") = "" ? "—" : LayoutEditor.IsOn(MapGet(entry, "launchIfMissing", false)) ? "Yes" : "No"
+        open := (IsSet(launch) ? launch : MapGet(entry, "launch", "")) = "" ? "—" : LayoutEditor.IsOn(MapGet(entry, "launchIfMissing", false)) ? "Yes" : "No"
         return [name != "" ? name : app, app, MapGet(p, "monitor", ""), state, pos, open,
             LayoutEditor.IsOn(MapGet(p, "activate", false)) ? "Yes" : ""]
     }
@@ -205,7 +216,7 @@ class LayoutEditor {
     }
 
     static _Build() {
-        g := Gui("+Resize +MinSize760x420", LayoutEditor.Title)
+        g := Gui("+Resize +MinSize912x420", LayoutEditor.Title)
         g.SetFont("s10", "Segoe UI")
         g.MarginX := 12, g.MarginY := 12
         g.Add("Text", "vLayoutsLabel x12 y12 w220", "Layouts")
@@ -297,18 +308,24 @@ class LayoutEditor {
         status := ""
         if (id != "") {
             try {
+                launches := []
                 if LayoutEditor.IsSavedLayout(id) {
                     saved := PlacementModule.ReadSaved()
                     entries := LayoutEditor._Layout(saved, id)["windows"]
+                    LayoutEditor.Shown := JSON.Stringify(entries)
+                    for entry in entries
+                        launches.Push(LayoutEditor._LaunchOf(entry))
                     status := "Saved in layouts.json" (PlacementModule.Saved[id].Has("savedAt") ? ", " PlacementModule.Saved[id]["savedAt"] : "") "."
                 } else {
                     entries := []
-                    for rule in PlacementModule.LayoutEntries(id).entries
+                    for rule in PlacementModule.LayoutEntries(id).entries {
                         entries.Push(rule)
+                        launches.Push(rule["launch"])
+                    }
                     status := "Defined in config.json: edit it there (Edit Config in the tray menu)."
                 }
-                for entry in entries
-                    lv.Add(, LayoutEditor.Row(entry)*)
+                for i, entry in entries
+                    lv.Add(, LayoutEditor.Row(entry, launches[i])*)
             } catch as e {
                 status := e.Message
             }
@@ -322,6 +339,12 @@ class LayoutEditor {
             lv.Modify(windowIndex, "Select Focus Vis")
         g["Status"].Value := status
         LayoutEditor._UpdateButtons()
+    }
+
+    ; An entry's launch command, from the rule it refers to if it has none.
+    static _LaunchOf(entry) {
+        try return PlacementModule.Resolve(Config.Normalize(entry), "entry")["launch"]
+        return MapGet(entry, "launch", "")
     }
 
     static _UpdateButtons() {
@@ -360,6 +383,11 @@ class LayoutEditor {
                         return
             }
             saved := PlacementModule.ReadSaved()
+            if (command != "rename" && command != "delete"
+                    && JSON.Stringify(LayoutEditor._Layout(saved, id)["windows"]) != LayoutEditor.Shown) {
+                LayoutEditor.Refresh(id)
+                throw ValueError("layouts.json changed since it was listed; select the window again.")
+            }
             message := ""
             switch command {
                 case "rename":
@@ -371,7 +399,8 @@ class LayoutEditor {
                 case "up", "down":
                     row := LayoutEditor.MoveWindow(saved, id, row, command = "up" ? -1 : 1)
                 case "open":
-                    message := LayoutEditor.ToggleOpenIfMissing(saved, id, row)
+                    entry := LayoutEditor._Entry(saved, id, row)
+                    message := LayoutEditor.ToggleOpenIfMissing(saved, id, row, LayoutEditor._LaunchOf(entry))
                         ? "Opens this window when it's missing." : "Leaves this window out when it's missing."
                 case "focus":
                     message := LayoutEditor.ToggleFocus(saved, id, row)

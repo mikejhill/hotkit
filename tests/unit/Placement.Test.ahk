@@ -142,13 +142,22 @@ class Placement_Tests {
         Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": 1 }').data), "must be an object")
     }
 
-    static Test_PreferPutsTheSavedTitleFirst() {
+    static Test_TitleMatchesFindTheSavedTitle() {
         list := [1, 2, 3, 4]
         titles := ["Inbox - Mail", "News - Edge", "Docs - Edge", "News - Edge"]
-        Assert.Equal("2,4,1,3", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "News - Edge")))
-        Assert.Equal("1,2,3,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "")))
-        Assert.Equal("1,2,3,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "news - edge")), "titles match with case")
-        Assert.Equal("3,1,2,4", Placement_Tests.Join(PlacementModule.Prefer(list, titles, "Docs…")), "a cut title matches its start")
+        Assert.Equal("2,4", Placement_Tests.Join(PlacementModule.TitleMatches(list, titles, "News - Edge")))
+        Assert.Equal("", Placement_Tests.Join(PlacementModule.TitleMatches(list, titles, "")))
+        Assert.Equal("", Placement_Tests.Join(PlacementModule.TitleMatches(list, titles, "news - edge")), "titles match with case")
+        Assert.Equal("3", Placement_Tests.Join(PlacementModule.TitleMatches(list, titles, "Docs…")), "a cut title matches its start")
+    }
+
+    static Test_AssignHandsOutTitleMatchesFirst() {
+        ; Entry 1's window changed title; entry 2's still matches. Window 20 is
+        ; in front, but entry 2 keeps it and entry 1 gets the other.
+        got := PlacementModule.Assign([[20, 10], [20, 10]], [[], [20]])
+        Assert.Equal("10,20", Placement_Tests.Join(got))
+        got := PlacementModule.Assign([[20, 10], [20, 10]], [[10], [10]])
+        Assert.Equal("10,20", Placement_Tests.Join(got), "two entries with one title share it in order")
     }
 
     static Test_FocusIndexPrefersTheMarkedEntry() {
@@ -168,6 +177,7 @@ class Placement_Tests {
         Assert.Equal(0, EditKeys.WordStart("work--", 4))
         Assert.Equal(2, EditKeys.WordStart("a b c", 3), "only text before the caret counts")
         Assert.Equal(0, EditKeys.WordStart("my_layout2", 10), "underscores and digits are word characters")
+        Assert.Equal(5, EditKeys.WordStart("Desk café", 9), "accented letters are word characters")
     }
 
     static Saved() => JSON.Parse('{ "Desk": { "savedAt": "now", "windows": [ { "match": { "exe": "a.exe" }, "launch": "a.exe", "launchIfMissing": false, "description": "A", "placement": { "monitor": 1, "state": "maximized", "activate": true } }, { "match": { "exe": "b.exe" }, "description": "B", "placement": { "monitor": 2, "at": "topLeft", "x": "0%", "y": "10%", "width": "50%", "height": "40%" } }, { "match": "ahk_exe c.exe", "placement": {} } ] }, "Other": { "windows": [ { "match": "x" } ] } }')
@@ -192,6 +202,7 @@ class Placement_Tests {
         config["Cfg"] := Map()
         Assert.Throws(() => LayoutEditor.Rename(saved, "WORK", "cfg", config), "config.json already defines")
         Assert.Throws(() => LayoutEditor.Rename(saved, "nope", "x", Map()), "No saved layout")
+        Assert.Throws(() => LayoutEditor.Rename(saved, "WORK", "$Schema", Map()), "reserved")
         LayoutEditor.Remove(saved, "other")
         Assert.Equal("WORK", Placement_Tests.Join(Placement_Tests.Keys(saved)))
     }
@@ -215,6 +226,7 @@ class Placement_Tests {
         Assert.False(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 1))
         Assert.Equal(JSON.False, saved["Desk"]["windows"][1]["launchIfMissing"])
         Assert.Throws(() => LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2), "no launch command")
+        Assert.True(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2, "b.exe"), "a launch from the entry's rule counts")
     }
 
     static Test_EditorFocusIsOneWindow() {
@@ -225,6 +237,9 @@ class Placement_Tests {
         Assert.Equal(JSON.True, w[3]["placement"]["activate"])
         Assert.False(LayoutEditor.ToggleFocus(saved, "Desk", 3), "toggling again clears it")
         Assert.False(w[3]["placement"].Has("activate"))
+        saved["Desk"]["activate"] := JSON.False
+        LayoutEditor.ToggleFocus(saved, "Desk", 2)
+        Assert.False(saved["Desk"].Has("activate"), "marking a window turns the layout's focus back on")
     }
 
     static Test_EditorRows() {
@@ -233,6 +248,7 @@ class Placement_Tests {
         Assert.Equal("A|a.exe|1|maximized||No|Yes", Placement_Tests.Join(LayoutEditor.Row(w[1]), "|"))
         Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|—|", Placement_Tests.Join(LayoutEditor.Row(w[2]), "|"))
         Assert.Equal("ahk_exe c.exe|ahk_exe c.exe||||—|", Placement_Tests.Join(LayoutEditor.Row(w[3]), "|"))
+        Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|No|", Placement_Tests.Join(LayoutEditor.Row(w[2], "b.exe"), "|"))
         Assert.Equal("rule edge|rule edge|||snap left|—|", Placement_Tests.Join(LayoutEditor.Row(Map("rule", "edge", "placement", Map("snap", "left"))), "|"))
     }
 

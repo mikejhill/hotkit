@@ -97,7 +97,7 @@ class PlacementModule {
         } catch as e {
             throw ValueError("layouts.json: " e.Message)
         }
-        if (data is Map && data.Has("$schema"))
+        if (data is Map && data.Has("$schema") && !(data["$schema"] is Map))
             data.Delete("$schema")
         PlacementModule.Saved := data
         for id in data {
@@ -237,43 +237,50 @@ class PlacementModule {
         return { entries: entries, activate: activate }
     }
 
-    ; Pure: pairs each entry with the first of its candidates (front to back)
-    ; that no earlier entry took. candidates[i] lists entry i's matches.
-    static Assign(candidates) {
+    ; Pure: pairs each entry with one of its candidates (front to back) that
+    ; no other entry took. candidates[i] lists entry i's matches; preferred[i]
+    ; (optional) those whose title matches the saved one. Preferred windows
+    ; are handed out first, so one window's changed title can't make an
+    ; earlier entry take a later entry's exact match.
+    static Assign(candidates, preferred := "") {
         taken := Map()
         out := []
-        for list in candidates {
-            pick := 0
-            for hwnd in list {
-                if !taken.Has(hwnd) {
-                    pick := hwnd
-                    taken[hwnd] := true
-                    break
+        for list in candidates
+            out.Push(0)
+        pass(lists) {
+            for i, list in lists {
+                if out[i]
+                    continue
+                for hwnd in list {
+                    if !taken.Has(hwnd) {
+                        out[i] := hwnd
+                        taken[hwnd] := true
+                        break
+                    }
                 }
             }
-            out.Push(pick)
         }
+        if (preferred is Array)
+            pass(preferred)
+        pass(candidates)
         return out
     }
 
-    ; Pure: list reordered so windows whose title matches hint come first, each
-    ; group keeping its order. titles[i] is list[i]'s title. A hint that ends
-    ; in "…" (a title cut short when saved) matches titles that start with it.
-    static Prefer(list, titles, hint) {
+    ; Pure: the windows of list whose title matches hint, in order. titles[i]
+    ; is list[i]'s title. A hint that ends in "…" (a title cut short when
+    ; saved) matches titles that start with it.
+    static TitleMatches(list, titles, hint) {
+        out := []
         if (hint = "")
-            return list
+            return out
         cut := SubStr(hint, -1) = "…"
         stem := cut ? SubStr(hint, 1, -1) : hint
-        first := [], rest := []
         for i, hwnd in list {
             t := titles[i]
             if (cut ? SubStr(t, 1, StrLen(stem)) == stem : t == hint)
-                first.Push(hwnd)
-            else
-                rest.Push(hwnd)
+                out.Push(hwnd)
         }
-        first.Push(rest*)
-        return first
+        return out
     }
 
     ; Pure: the entry a restore focuses: the first whose placement says
@@ -360,6 +367,7 @@ class PlacementModule {
         layout := PlacementModule.LayoutEntries(id)
         entries := layout.entries
         candidates := []
+        preferred := []
         for rule in entries {
             list := PlacementModule.Find(rule, Map())
             titles := []
@@ -368,10 +376,11 @@ class PlacementModule {
                 try t := WinGetTitle("ahk_id " hwnd)
                 titles.Push(t)
             }
+            candidates.Push(list)
             ; Several windows of one app: the one with the saved title first.
-            candidates.Push(PlacementModule.Prefer(list, titles, rule["description"]))
+            preferred.Push(PlacementModule.TitleMatches(list, titles, rule["description"]))
         }
-        targets := PlacementModule.Assign(candidates)
+        targets := PlacementModule.Assign(candidates, preferred)
         missing := []
         missingIndex := []
         for i, rule in entries {
@@ -424,7 +433,7 @@ class PlacementModule {
         ; that window, and launched apps raise themselves: stack again at the end.
         PlacementModule.Restack(stack)
         focus := PlacementModule.FocusIndex(entries, layout.activate)
-        if (focus && targets[focus] && results.Has(targets[focus])
+        if (focus && targets[focus] && results.Has(targets[focus]) && WinExist("ahk_id " targets[focus])
                 && WindowPlacement.State(targets[focus]) != "minimized") {
             PlacementModule.Focus(targets[focus])
         } else if focus {
@@ -611,6 +620,8 @@ class PlacementModule {
             throw ValueError("layout.save needs a layout name.")
         if PlacementModule.Layouts.Has(id)
             throw ValueError("Layout '" id "' is defined in config.json; save under another name.")
+        if (id = "$schema")
+            throw ValueError("$schema is reserved in layouts.json; save under another name.")
         windows := []
         old := WindowPlacement.EnterPerMonitorDpi()
         try {
@@ -657,13 +668,14 @@ class PlacementModule {
         }
         if !(saved is Map)
             throw ValueError("layouts.json must hold an object, so it was left alone.")
-        if saved.Has("$schema")
+        if (saved.Has("$schema") && !(saved["$schema"] is Map))
             saved.Delete("$schema")
         return saved
     }
 
     ; Replaces layouts.json in one step, then reloads it and the tray menu.
     static WriteSaved(saved) {
+        ; A layout named $schema (allowed before 2.4) is kept, not replaced.
         out := Map("$schema", "./layouts.schema.json")
         for k, v in saved
             out[k] := v

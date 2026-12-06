@@ -29,7 +29,8 @@ class EditKeys {
     }
 
     ; 0 space, 1 word character, 2 anything else.
-    static _Kind(ch) => RegExMatch(ch, "^\s$") ? 0 : RegExMatch(ch, "^[\w]$") ? 1 : 2
+    ; Letters, marks, and digits of any script count as word characters.
+    static _Kind(ch) => RegExMatch(ch, "^\s$") ? 0 : RegExMatch(ch, "^[\p{L}\p{M}\p{N}_]$") ? 1 : 2
 
     ; mutate: off (edits a live text box)
     static _OnChar(wParam, lParam, msg, hwnd) {
