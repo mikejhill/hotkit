@@ -263,7 +263,20 @@ class PlacementModule {
         if (preferred is Array)
             pass(preferred)
         pass(candidates)
+        ; Never place fewer windows than plain front-to-back order would.
+        if (preferred is Array) {
+            plain := PlacementModule.Assign(candidates)
+            if (PlacementModule._Count(plain) > PlacementModule._Count(out))
+                return plain
+        }
         return out
+    }
+
+    static _Count(list) {
+        n := 0
+        for v in list
+            n += !!v
+        return n
     }
 
     ; Pure: the windows of list whose title matches hint, in order. titles[i]
@@ -358,9 +371,15 @@ class PlacementModule {
     }
 
     ; Activates a placed window unless it ended minimized or closed.
+    ; Returns whether it did.
     static Focus(hwnd) {
-        if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized")
-            try WinActivate("ahk_id " hwnd)
+        if (!WinExist("ahk_id " hwnd) || WindowPlacement.State(hwnd) = "minimized")
+            return false
+        try {
+            WinActivate("ahk_id " hwnd)
+            return true
+        }
+        return false
     }
 
     static Restore(id) {
@@ -433,16 +452,11 @@ class PlacementModule {
         ; that window, and launched apps raise themselves: stack again at the end.
         PlacementModule.Restack(stack)
         focus := PlacementModule.FocusIndex(entries, layout.activate)
-        if (focus && targets[focus] && results.Has(targets[focus]) && WinExist("ahk_id " targets[focus])
-                && WindowPlacement.State(targets[focus]) != "minimized") {
-            PlacementModule.Focus(targets[focus])
-        } else if focus {
-            ; The chosen window is missing or minimized: the frontmost placed one.
+        ; The chosen window, else (missing, minimized, or closed) the frontmost placed one.
+        if (focus && !(targets[focus] && results.Has(targets[focus]) && PlacementModule.Focus(targets[focus]))) {
             for hwnd in placed {
-                if (WinExist("ahk_id " hwnd) && WindowPlacement.State(hwnd) != "minimized") {
-                    PlacementModule.Focus(hwnd)
+                if PlacementModule.Focus(hwnd)
                     break
-                }
             }
         }
         if problems.Length

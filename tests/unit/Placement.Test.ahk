@@ -158,6 +158,8 @@ class Placement_Tests {
         Assert.Equal("10,20", Placement_Tests.Join(got))
         got := PlacementModule.Assign([[20, 10], [20, 10]], [[10], [10]])
         Assert.Equal("10,20", Placement_Tests.Join(got), "two entries with one title share it in order")
+        got := PlacementModule.Assign([[20], [20, 10]], [[], [20, 10]])
+        Assert.Equal("20,10", Placement_Tests.Join(got), "a title match never leaves another entry without a window")
     }
 
     static Test_FocusIndexPrefersTheMarkedEntry() {
@@ -226,7 +228,9 @@ class Placement_Tests {
         Assert.False(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 1))
         Assert.Equal(JSON.False, saved["Desk"]["windows"][1]["launchIfMissing"])
         Assert.Throws(() => LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2), "no launch command")
-        Assert.True(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2, "b.exe"), "a launch from the entry's rule counts")
+        Assert.True(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2, Map("launch", "b.exe", "launchIfMissing", 0)), "a launch from the entry's rule counts")
+        Assert.False(LayoutEditor.ToggleOpenIfMissing(saved, "Desk", 2, Map("launch", "b.exe", "launchIfMissing", 1)), "flips what the rule says")
+        Assert.Equal(JSON.False, saved["Desk"]["windows"][2]["launchIfMissing"])
     }
 
     static Test_EditorFocusIsOneWindow() {
@@ -248,7 +252,7 @@ class Placement_Tests {
         Assert.Equal("A|a.exe|1|maximized||No|Yes", Placement_Tests.Join(LayoutEditor.Row(w[1]), "|"))
         Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|—|", Placement_Tests.Join(LayoutEditor.Row(w[2]), "|"))
         Assert.Equal("ahk_exe c.exe|ahk_exe c.exe||||—|", Placement_Tests.Join(LayoutEditor.Row(w[3]), "|"))
-        Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|No|", Placement_Tests.Join(LayoutEditor.Row(w[2], "b.exe"), "|"))
+        Assert.Equal("B|b.exe|2||0%, 10%  50% × 40%|No|", Placement_Tests.Join(LayoutEditor.Row(w[2], Map("launch", "b.exe")), "|"))
         Assert.Equal("rule edge|rule edge|||snap left|—|", Placement_Tests.Join(LayoutEditor.Row(Map("rule", "edge", "placement", Map("snap", "left"))), "|"))
     }
 

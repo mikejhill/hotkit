@@ -99,13 +99,15 @@ class LayoutEditor {
         windows.RemoveAt(index)
     }
 
-    ; Flips launchIfMissing; returns the new value. launch is the entry's
-    ; launch command, which may come from the rule it refers to.
-    static ToggleOpenIfMissing(saved, id, index, launch := unset) {
+    ; Flips launchIfMissing; returns the new value. effective (optional) is
+    ; the entry as restore sees it, with launch and launchIfMissing from the
+    ; rule it refers to.
+    static ToggleOpenIfMissing(saved, id, index, effective := unset) {
         entry := LayoutEditor._Entry(saved, id, index)
-        if (IsSet(launch) ? launch : MapGet(entry, "launch", "")) = ""
+        eff := IsSet(effective) ? effective : entry
+        if (MapGet(eff, "launch", "") = "")
             throw ValueError("This window has no launch command, so it can't be opened.")
-        on := !LayoutEditor.IsOn(MapGet(entry, "launchIfMissing", false))
+        on := !LayoutEditor.IsOn(MapGet(eff, "launchIfMissing", false))
         entry["launchIfMissing"] := on ? JSON.True : JSON.False
         return on
     }
@@ -132,9 +134,10 @@ class LayoutEditor {
     }
 
     ; The list's columns for one entry (raw or resolved): window, app,
-    ; monitor, state, position and size, open if missing, focus. launch
-    ; overrides the entry's own (for one that refers to a rule).
-    static Row(entry, launch := unset) {
+    ; monitor, state, position and size, open if missing, focus. effective
+    ; (optional) supplies launch and launchIfMissing from a referenced rule.
+    static Row(entry, effective := unset) {
+        eff := IsSet(effective) ? effective : entry
         p := MapGet(entry, "placement", Map())
         p := p is Map ? p : Map()
         match := MapGet(entry, "match", "")
@@ -152,7 +155,7 @@ class LayoutEditor {
             else if (p.Has("x") || p.Has("y") || p.Has("width") || p.Has("height"))
                 pos := MapGet(p, "x", "·") ", " MapGet(p, "y", "·") "  " MapGet(p, "width", "·") " × " MapGet(p, "height", "·")
         }
-        open := (IsSet(launch) ? launch : MapGet(entry, "launch", "")) = "" ? "—" : LayoutEditor.IsOn(MapGet(entry, "launchIfMissing", false)) ? "Yes" : "No"
+        open := MapGet(eff, "launch", "") = "" ? "—" : LayoutEditor.IsOn(MapGet(eff, "launchIfMissing", false)) ? "Yes" : "No"
         return [name != "" ? name : app, app, MapGet(p, "monitor", ""), state, pos, open,
             LayoutEditor.IsOn(MapGet(p, "activate", false)) ? "Yes" : ""]
     }
@@ -314,13 +317,13 @@ class LayoutEditor {
                     entries := LayoutEditor._Layout(saved, id)["windows"]
                     LayoutEditor.Shown := JSON.Stringify(entries)
                     for entry in entries
-                        launches.Push(LayoutEditor._LaunchOf(entry))
+                        launches.Push(LayoutEditor._Effective(entry))
                     status := "Saved in layouts.json" (PlacementModule.Saved[id].Has("savedAt") ? ", " PlacementModule.Saved[id]["savedAt"] : "") "."
                 } else {
                     entries := []
                     for rule in PlacementModule.LayoutEntries(id).entries {
                         entries.Push(rule)
-                        launches.Push(rule["launch"])
+                        launches.Push(rule)
                     }
                     status := "Defined in config.json: edit it there (Edit Config in the tray menu)."
                 }
@@ -341,10 +344,11 @@ class LayoutEditor {
         LayoutEditor._UpdateButtons()
     }
 
-    ; An entry's launch command, from the rule it refers to if it has none.
-    static _LaunchOf(entry) {
-        try return PlacementModule.Resolve(Config.Normalize(entry), "entry")["launch"]
-        return MapGet(entry, "launch", "")
+    ; An entry as restore sees it (the rule it refers to merged in), or the
+    ; entry itself when it doesn't resolve.
+    static _Effective(entry) {
+        try return PlacementModule.Resolve(Config.Normalize(entry), "entry")
+        return entry
     }
 
     static _UpdateButtons() {
@@ -384,7 +388,7 @@ class LayoutEditor {
             }
             saved := PlacementModule.ReadSaved()
             if (command != "rename" && command != "delete"
-                    && JSON.Stringify(LayoutEditor._Layout(saved, id)["windows"]) != LayoutEditor.Shown) {
+                    && JSON.Stringify(LayoutEditor._Layout(saved, id)["windows"]) !== LayoutEditor.Shown) {
                 LayoutEditor.Refresh(id)
                 throw ValueError("layouts.json changed since it was listed; select the window again.")
             }
@@ -400,7 +404,7 @@ class LayoutEditor {
                     row := LayoutEditor.MoveWindow(saved, id, row, command = "up" ? -1 : 1)
                 case "open":
                     entry := LayoutEditor._Entry(saved, id, row)
-                    message := LayoutEditor.ToggleOpenIfMissing(saved, id, row, LayoutEditor._LaunchOf(entry))
+                    message := LayoutEditor.ToggleOpenIfMissing(saved, id, row, LayoutEditor._Effective(entry))
                         ? "Opens this window when it's missing." : "Leaves this window out when it's missing."
                 case "focus":
                     message := LayoutEditor.ToggleFocus(saved, id, row)
