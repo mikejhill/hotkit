@@ -423,6 +423,7 @@ class PlacementModule {
             }
         }
         problems := []
+        skipped := []
         placed := []
         stack := []
         results := Map()
@@ -443,7 +444,11 @@ class PlacementModule {
                     problems.Push(PlacementModule.Label(entries[i]) ": " e.Message)
                 }
             } else {
-                problems.Push(PlacementModule.Label(entries[i]) ": not found")
+                ; A closed window is skipped unless the layout was to open it.
+                if entries[i]["launchIfMissing"]
+                    problems.Push(PlacementModule.Label(entries[i]) ": didn't open")
+                else
+                    skipped.Push(PlacementModule.Label(entries[i]))
             }
             i--
         }
@@ -459,10 +464,18 @@ class PlacementModule {
                     break
             }
         }
+        Toast.ShowToast(PlacementModule.RestoreToast(id, problems, skipped)*)
+    }
+
+    ; Pure: ShowToast arguments for a finished restore. Failures are red;
+    ; windows skipped because they aren't open are only listed.
+    static RestoreToast(id, problems, skipped) {
+        text := id
+        if skipped.Length
+            text .= "`nSkipped (not open): " PlacementModule.Join(skipped, ", ")
         if problems.Length
-            Toast.ShowToast({ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n"))
-        else
-            Toast.ShowToast(, "Layout Restored:", id)
+            return [{ color: "FF6060", fadeDelay: 6000 }, "Layout Restored with Problems:", PlacementModule.Join(problems, "`n") (skipped.Length ? "`nSkipped (not open): " PlacementModule.Join(skipped, ", ") : "")]
+        return [skipped.Length ? { fadeDelay: 5000 } : {}, "Layout Restored:", text]
     }
 
     ; Stacks windows in list order (front to back) without focusing them.

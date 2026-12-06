@@ -133,8 +133,9 @@ Restoring a layout:
 5. The windows are stacked in list order, the first in front (an entry with
    `"zOrder": "bottom"` stays at the back), and the chosen window is focused.
 
-A toast lists entries that had no window or couldn't be moved; the rest of the
-layout is still restored.
+A toast lists entries skipped because their window isn't open. Entries that
+couldn't be moved, or that should have opened but didn't, are reported in red;
+the rest of the layout is still restored.
 
 ## Saving Layouts
 

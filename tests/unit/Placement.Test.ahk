@@ -256,6 +256,20 @@ class Placement_Tests {
         Assert.Equal("rule edge|rule edge|||snap left|—|", Placement_Tests.Join(LayoutEditor.Row(Map("rule", "edge", "placement", Map("snap", "left"))), "|"))
     }
 
+    static Test_RestoreToastSkipsClosedWindowsQuietly() {
+        t := PlacementModule.RestoreToast("Desk", [], [])
+        Assert.Equal("Layout Restored:|Desk", t[2] "|" t[3])
+        Assert.False(t[1].HasOwnProp("color"))
+        t := PlacementModule.RestoreToast("Desk", [], ["VS Code", "Mail"])
+        Assert.Equal("Layout Restored:", t[2], "a closed window is not a problem")
+        Assert.Equal("Desk`nSkipped (not open): VS Code, Mail", t[3])
+        Assert.False(t[1].HasOwnProp("color"))
+        t := PlacementModule.RestoreToast("Desk", ["Edge: didn't open"], ["Mail"])
+        Assert.Equal("Layout Restored with Problems:", t[2])
+        Assert.Equal("FF6060", t[1].color)
+        Assert.Equal("Edge: didn't open`nSkipped (not open): Mail", t[3])
+    }
+
     static Keys(m) {
         out := []
         for k in m
