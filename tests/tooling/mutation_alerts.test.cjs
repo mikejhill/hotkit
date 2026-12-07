@@ -2,8 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const publish = require('../../tools/mutation_alerts.cjs');
 
-function harness(issues = [], overrides = {}) {
+function harness(issues = [], overrides = {}, labelExists = true) {
   const calls = [];
+  const labels = [];
   const context = {repo: {owner: 'owner', repo: 'hotkit'}, payload: {
     repository: {default_branch: 'main', full_name: 'owner/hotkit', owner: {login: 'owner'}},
     workflow_run: {id: 100, workflow_id: 5, run_attempt: 1, status: 'completed', conclusion: 'success',
@@ -13,9 +14,15 @@ function harness(issues = [], overrides = {}) {
     if (fn === github.rest.actions.listWorkflowRuns) return [];
     assert.equal(params.state, 'all'); assert.equal(params.per_page, 100); return issues;
   }, rest: {actions: {listWorkflowRuns() {}}, issues: {listForRepo() {}, create: async p => {calls.push(['create', p]); return {data: {number: 1}};},
-    update: async p => {calls.push(['update', p]);}}}};
+    update: async p => {calls.push(['update', p]);},
+    getLabel: async p => {
+      labels.push(['get', p]);
+      if (!labelExists) throw Object.assign(new Error('Not Found'), {status: 404});
+    },
+    createLabel: async p => {labels.push(['create', p]);},
+    addLabels: async p => {labels.push(['add', p]);}}}};
   const summary = {addHeading() {return this;}, addRaw() {return this;}, async write() {}};
-  return {calls, github, context, core: {info() {}, summary}};
+  return {calls, labels, github, context, core: {info() {}, summary}};
 }
 
 function report(overrides = {}) {
@@ -27,12 +34,14 @@ function report(overrides = {}) {
 const issue = (kind, state = 'open', run = 99, attempt = 1) => ({number: 7, state,
   body: `<!-- hotkit-mutation:${kind} -->\n<!-- mutation-evidence run=${run} attempt=${attempt} -->`});
 
-test('score below configured threshold creates one assigned tracker with commit/run evidence', async () => {
+test('score below configured threshold creates one labeled, unassigned tracker with commit/run evidence', async () => {
   const h = harness();
   await publish({...h, report: report({status: 'findings', killed: 8, survived: 2, score: 80})});
   assert.equal(h.calls.length, 1);
   const p = h.calls[0][1];
-  assert.deepEqual(p.assignees, ['owner']);
+  assert.deepEqual(p.labels, [publish.LABEL]);
+  assert.equal(p.assignees, undefined);
+  assert.doesNotMatch(p.body, /@/);
   assert.match(p.body, /hotkit-mutation:findings/);
   assert.match(p.body, /https:\/\/example.test\/runs\/100/);
   assert.match(p.body, /abc/);
@@ -43,6 +52,9 @@ test('existing closed tracker reopens; repeated run and stale attempts do nothin
   const h = harness([issue('findings', 'closed')]);
   await publish({...h, report: findings});
   assert.equal(h.calls[0][0], 'update'); assert.equal(h.calls[0][1].state, 'open');
+  assert.equal(h.calls[0][1].assignees, undefined);
+  assert.deepEqual(h.labels.find(l => l[0] === 'add')[1],
+    {owner: 'owner', repo: 'hotkit', issue_number: 7, labels: [publish.LABEL]});
   for (const prior of [issue('findings', 'open', 100), issue('findings', 'open', 101), issue('findings', 'open', 100, 2)]) {
     const repeat = harness([prior]);
     await publish({...repeat, report: findings});
@@ -132,4 +144,17 @@ test('sampled below-floor result cannot create full-scope findings', async () =>
   const h = harness();
   await publish({...h, report: report({killed: 8, survived: 2, score: 80, full_scope: false, available: 100})});
   assert.equal(h.calls.length, 0);
+});
+
+test('missing tracker label is created once before the first issue write', async () => {
+  const h = harness([], {}, false);
+  await publish({...h, report: null});
+  assert.deepEqual(h.labels.filter(l => l[0] === 'create').map(l => l[1].name), [publish.LABEL]);
+  assert.deepEqual(h.calls[0][1].labels, [publish.LABEL]);
+});
+
+test('no label lookup happens when nothing is written', async () => {
+  const h = harness();
+  await publish({...h, report: report()});
+  assert.equal(h.labels.length, 0);
 });

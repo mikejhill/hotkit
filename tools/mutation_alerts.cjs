@@ -1,5 +1,22 @@
 const fs = require('node:fs');
 
+const LABEL = 'mutation-alert';
+
+// Create the tracker label on first use; a concurrent run creating it first is fine.
+async function ensureLabel(github, params) {
+  try {
+    await github.rest.issues.getLabel({...params, name: LABEL});
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    try {
+      await github.rest.issues.createLabel({...params, name: LABEL, color: 'd93f0b',
+        description: 'Asynchronous mutation-testing tracker'});
+    } catch (created) {
+      if (created.status !== 422) throw created;
+    }
+  }
+}
+
 function classify(report, conclusion) {
   if (!report || report.schema !== 1 || !['healthy', 'findings'].includes(report.status)) return 'incomplete';
   const counts = ['available', 'selected', 'executed', 'killed', 'survived', 'invalid', 'errors'];
@@ -51,6 +68,7 @@ async function publish({github, context, core, report: supplied}) {
       `Score ${report.score ?? '?'}%; floor ${report.threshold ?? '?'}%.\n` : 'Result evidence missing or unreadable.\n');
   const survivors = Array.isArray(report?.survivors) ? report.survivors.slice(0, 30).map(m =>
     `- \`${String(m.file).replaceAll('`', '').slice(0, 200)}:${Number(m.line)}\` (${String(m.operator).replaceAll('`', '').slice(0, 80)})`).join('\n') : '';
+  let labelReady = false;
   for (const kind of ['execution', 'findings']) {
     const marker = `<!-- hotkit-mutation:${kind} -->`;
     const issues = all.filter(i => !i.pull_request && i.body?.includes(marker));
@@ -63,19 +81,20 @@ async function publish({github, context, core, report: supplied}) {
     if (!active && (!recovery || !issue || issue.state === 'closed')) continue;
     const body = `${marker}\n<!-- mutation-evidence ${identity} -->\n${evidence}\n` +
       (survivors ? `Survivor locations (up to 30; full list in artifact):\n${survivors}\n\n` : '') +
-      `Owner: @${repo.owner.login}. Triage within seven days; retain this issue until verified recovery.\n\n` +
+      'Triage within seven days; retain this issue until verified recovery.\n\n' +
       (kind === 'execution' ? 'Inspect setup and runner logs, repair the failure, and rerun on the default branch. An incomplete run never clears score findings.\n' :
         'Inspect the survivors artifact and add missing assertions. Do not lower the configured score floor to hide findings. Only a complete, full-scope default-branch run scoring at or above the required threshold resolves this tracker; closure does not imply all survivors were fixed.\n') +
       '\nMutation testing is asynchronous and must not become a PR, merge, or release gate.\n';
+    if (!labelReady) { await ensureLabel(github, params); labelReady = true; }
     if (issue) {
       await github.rest.issues.update({...params, issue_number: issue.number, body,
-        state: active ? 'open' : 'closed', state_reason: active ? 'reopened' : 'completed',
-        assignees: [repo.owner.login]});
+        state: active ? 'open' : 'closed', state_reason: active ? 'reopened' : 'completed'});
+      await github.rest.issues.addLabels({...params, issue_number: issue.number, labels: [LABEL]});
       core.info(`${active ? 'Updated/reopened' : 'Recovered'} ${kind} tracker #${issue.number}`);
     } else {
       const created = await github.rest.issues.create({...params,
         title: `Mutation testing: ${kind === 'execution' ? 'run incomplete or failed' : 'score below required threshold'}`,
-        body, assignees: [repo.owner.login]});
+        body, labels: [LABEL]});
       core.info(`Created ${kind} tracker #${created.data.number}`);
     }
   }
@@ -85,3 +104,4 @@ async function publish({github, context, core, report: supplied}) {
 
 module.exports = publish;
 module.exports.classify = classify;
+module.exports.LABEL = LABEL;
