@@ -158,3 +158,19 @@ test('no label lookup happens when nothing is written', async () => {
   await publish({...h, report: report()});
   assert.equal(h.labels.length, 0);
 });
+
+test('legacy owner assignment is removed on update; other assignees stay', async () => {
+  const findings = report({status: 'findings', killed: 8, survived: 2, score: 80});
+  const h = harness([{...issue('findings', 'closed'), assignees: [{login: 'owner'}, {login: 'helper'}]}]);
+  await publish({...h, report: findings});
+  assert.deepEqual(h.calls[0][1].assignees, ['helper']);
+});
+
+test('label is applied before the evidence update, so a failed update can be retried', async () => {
+  const order = [];
+  const h = harness([issue('findings', 'closed')]);
+  h.github.rest.issues.addLabels = async () => {order.push('label');};
+  h.github.rest.issues.update = async () => {order.push('update'); throw new Error('server error');};
+  await assert.rejects(publish({...h, report: report({status: 'findings', killed: 8, survived: 2, score: 80})}), /server error/);
+  assert.deepEqual(order, ['label', 'update']);
+});

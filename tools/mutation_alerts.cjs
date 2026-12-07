@@ -87,9 +87,13 @@ async function publish({github, context, core, report: supplied}) {
       '\nMutation testing is asynchronous and must not become a PR, merge, or release gate.\n';
     if (!labelReady) { await ensureLabel(github, params); labelReady = true; }
     if (issue) {
-      await github.rest.issues.update({...params, issue_number: issue.number, body,
-        state: active ? 'open' : 'closed', state_reason: active ? 'reopened' : 'completed'});
+      // Label first: it is idempotent, so a failed update below stays retryable.
       await github.rest.issues.addLabels({...params, issue_number: issue.number, labels: [LABEL]});
+      // Earlier versions assigned the owner; drop that legacy assignment, keep any others.
+      const assignees = (issue.assignees || []).map(user => user.login).filter(login => login !== repo.owner.login);
+      await github.rest.issues.update({...params, issue_number: issue.number, body,
+        state: active ? 'open' : 'closed', state_reason: active ? 'reopened' : 'completed',
+        ...(issue.assignees?.length ? {assignees} : {})});
       core.info(`${active ? 'Updated/reopened' : 'Recovered'} ${kind} tracker #${issue.number}`);
     } else {
       const created = await github.rest.issues.create({...params,
