@@ -66,8 +66,9 @@ a PR, merge, release, or `tools/test.py all` gate. This is the owner's standing
 project setup preference. Existing running jobs are allowed to finish.
 
 The separate Mutation alerts workflow tracks scores below the required threshold and
-incomplete/tool failures in two deduplicated issues assigned to the repository
-owner. Each update records the tested commit, run link, scope, score, and counts.
+incomplete/tool failures in two deduplicated issues labeled `mutation-alert`
+(created on first use), with no assignee or @mention. Each update records the
+tested commit, run link, scope, score, and counts.
 The owner triages within seven days: add missing assertions, repair tool failures,
 and rerun. Do not lower
 the score floor to clear an alert. Recurrences reopen the same tracker. Only a
