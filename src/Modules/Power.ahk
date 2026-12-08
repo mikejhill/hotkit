@@ -89,8 +89,10 @@ class PowerModule {
         handoff := PowerModule.ReadHandoff()
         if (handoff.keepAwake || handoff.keepScreenOn || handoff.keepUnlocked) {
             if (handoff.monitorsOff) {
-                ; Keep the monitors off until the next input, as before the reload.
+                ; Keep the monitors off (and standby) until the next input, as
+                ; before the reload.
                 PowerModule.MonitorsOffSince := A_TickCount
+                PowerModule.Standby := handoff.standby
                 SetTimer(PowerModule._watchMonitors, 500)
             }
             for name in PowerModule.Names {
@@ -412,9 +414,15 @@ class PowerModule {
     ; Puts the PC to sleep after a short wait, so the key-up of the hotkey
     ; isn't what wakes it. The wait is a Sleep, not a timer, so an exit
     ; schedule still gets to sleep before Hotkit ends. Stay-awake toggles don't
-    ; block it: sleeping is asked for. Modern Standby PCs refuse
-    ; SetSuspendState and enter standby when the screen turns off, so they get
-    ; monitors off with every power request released until the next input.
+    ; block it: sleeping is asked for.
+    ;
+    ; S1-S3: src\Helpers\Suspend.ahk calls SetSuspendState, which blocks until
+    ; resume; RunWait keeps this thread's messages flowing meanwhile, so
+    ; "sleep" schedules still run. Modern Standby PCs refuse SetSuspendState and
+    ; enter standby when the screen turns off, so they get monitors off with
+    ; Hotkit's own power requests released until the next input. That is best
+    ; effort: another program's power request can keep such a PC active.
+    ; Throws when the PC can't sleep, so schedules stop and hotkeys report it.
     static GoToSleep() {
         Sleep(600)
         caps := Buffer(128, 0)
@@ -425,17 +433,22 @@ class PowerModule {
             PowerModule.Standby := true
             return PowerModule._MonitorsOffNow()
         }
-        if (how = "none") {
-            StatusLog.Warn("power: sleep refused: this PC reports no sleep state")
-            return Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Is Unavailable",
-                "This PC doesn't support sleep.")
-        }
-        if DllCall("PowrProf\SetSuspendState", "UChar", 0, "UChar", 0, "UChar", 0, "UChar")
-            return
-        err := A_LastError
-        StatusLog.Warn("power: sleep failed: SetSuspendState error " err)
-        Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Failed",
-            "Windows refused to sleep (error " err ").")
+        if (how = "none")
+            throw Error("This PC doesn't support sleep.")
+        code := RunWait('"' A_AhkPath '" "' PowerModule.SuspendScript() '"', , "Hide")
+        if (code != 0)
+            throw Error(PowerModule.SuspendError(code))
+    }
+
+    static SuspendScript() => A_LineFile "\..\..\Helpers\Suspend.ahk"
+
+    ; Pure: the message for a Suspend.ahk exit code other than 0.
+    static SuspendError(code) {
+        if (code = 2)
+            return "The sleep helper failed."
+        if (code = 50) ; ERROR_NOT_SUPPORTED
+            return "Windows doesn't support sleep on this PC."
+        return "Windows refused to sleep (error " code ")."
     }
 
     ; Reads the sleep fields of a SYSTEM_POWER_CAPABILITIES buffer (byte
@@ -562,6 +575,7 @@ class PowerModule {
             IniWrite(PowerModule.Until.%name%, f, "power", name "Until")
         }
         IniWrite(PowerModule.MonitorsOffSince ? 1 : 0, f, "power", "monitorsOff")
+        IniWrite(PowerModule.MonitorsOffSince && PowerModule.Standby ? 1 : 0, f, "power", "standby")
         EnvSet(PowerModule.HandoffEnv, token)
     }
 
@@ -569,7 +583,7 @@ class PowerModule {
     ; so processes hotkit launches don't inherit it. Also removes handoffs left
     ; behind by reloads that never finished.
     static ReadHandoff() {
-        out := { keepAwake: false, keepScreenOn: false, keepUnlocked: false, monitorsOff: false,
+        out := { keepAwake: false, keepScreenOn: false, keepUnlocked: false, monitorsOff: false, standby: false,
             until: { keepAwake: "", keepScreenOn: "", keepUnlocked: "" } }
         token := EnvGet(PowerModule.HandoffEnv)
         EnvSet(PowerModule.HandoffEnv)
@@ -579,7 +593,7 @@ class PowerModule {
                 try {
                     written := IniRead(f, "power", "written", "")
                     if (PowerModule.HandoffFresh(written, A_Now)) {
-                        for name in ["keepAwake", "keepScreenOn", "keepUnlocked", "monitorsOff"]
+                        for name in ["keepAwake", "keepScreenOn", "keepUnlocked", "monitorsOff", "standby"]
                             out.%name% := IniRead(f, "power", name, 0) = 1
                         for name in PowerModule.Names {
                             endAt := IniRead(f, "power", name "Until", "")

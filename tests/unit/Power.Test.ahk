@@ -250,6 +250,12 @@ class Power_Tests {
         Assert.Equal(false, r.s2)
     }
 
+    static Test_SuspendErrorMessages() {
+        Assert.Equal("The sleep helper failed.", PowerModule.SuspendError(2))
+        Assert.Equal("Windows doesn't support sleep on this PC.", PowerModule.SuspendError(50))
+        Assert.Equal("Windows refused to sleep (error 5).", PowerModule.SuspendError(5))
+    }
+
     static Test_UnknownToggleThrows() {
         Assert.Throws(() => PowerModule.Set("keepWarm", true), "Unknown power toggle")
     }
