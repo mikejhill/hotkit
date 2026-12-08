@@ -212,6 +212,37 @@ class Power_Tests {
         Assert.Equal("", PowerModule._OnExit())
     }
 
+    static Test_SleepMethodModernStandbyTurnsMonitorsOff() {
+        Assert.Equal("standby", PowerModule.SleepMethod({ s1: false, s2: false, s3: false, aoac: true }))
+        Assert.Equal("standby", PowerModule.SleepMethod({ s1: false, s2: false, s3: true, aoac: true }), "standby wins")
+    }
+
+    static Test_SleepMethodSuspendsOnS1ToS3() {
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: false, s2: false, s3: true, aoac: false }))
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: true, s2: false, s3: false, aoac: false }))
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: false, s2: true, s3: false, aoac: false }))
+    }
+
+    static Test_SleepMethodNoneWithoutSleepStates() {
+        Assert.Equal("none", PowerModule.SleepMethod({ s1: false, s2: false, s3: false, aoac: false }))
+    }
+
+    static Test_SleepMethodUnknownCapabilitiesTrySuspend() {
+        Assert.Equal("suspend", PowerModule.SleepMethod(""))
+    }
+
+    static Test_ReadSleepCapsOffsets() {
+        caps := Buffer(128, 0)
+        NumPut("UChar", 1, caps, 5)
+        Assert.Equal(true, PowerModule.ReadSleepCaps(caps).s3)
+        Assert.Equal(false, PowerModule.ReadSleepCaps(caps).aoac)
+        NumPut("UChar", 1, caps, 25)
+        r := PowerModule.ReadSleepCaps(caps)
+        Assert.Equal(true, r.aoac)
+        Assert.Equal(false, r.s1)
+        Assert.Equal(false, r.s2)
+    }
+
     static Test_UnknownToggleThrows() {
         Assert.Throws(() => PowerModule.Set("keepWarm", true), "Unknown power toggle")
     }

@@ -103,6 +103,7 @@ pass `args` as a JSON array in the order listed under **Arguments**
 | `power.keepUnlocked.off` |  | Disable Keep Unlocked |
 | `power.keepUnlocked.on` | [minutes] | Enable Keep Unlocked (the screen stays on and the screen saver is paused), with an optional time limit |
 | `power.keepUnlocked.toggle` | [minutes] | Enable or disable Keep Unlocked (the screen stays on and the screen saver is paused), with an optional time limit |
+| `power.sleep` |  | Put the PC to sleep, or into Modern Standby where the PC uses it |
 
 ## quickWindows
 

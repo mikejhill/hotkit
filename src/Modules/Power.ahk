@@ -2,7 +2,8 @@
 
 #Include %A_LineFile%\..\..\Lib\Toast.ahk
 
-; Stay-awake toggles and monitors-off, using only documented Windows calls:
+; Stay-awake toggles, monitors-off and sleep, using only documented Windows
+; calls:
 ;
 ;   keepAwake     the PC doesn't go to sleep (screen may still turn off)
 ;   keepScreenOn  the screen stays on, and the PC stays awake
@@ -67,6 +68,8 @@ class PowerModule {
         reg("power.allOff", (*) => PowerModule.AllOff(), "Disable Keep Awake, Keep Screen On and Keep Unlocked")
         reg("monitors.off", (*) => PowerModule.MonitorsOff(),
             "Turn all monitors off until the next input; works with Keep Screen On")
+        reg("power.sleep", (*) => PowerModule.Sleep(),
+            "Put the PC to sleep, or into Modern Standby where the PC uses it")
     }
 
     static _Bind(name, value) => (minutes := 0, *) => PowerModule.Set(name, value, false, minutes)
@@ -395,6 +398,52 @@ class PowerModule {
         hwnd := DllCall("FindWindowW", "Str", "Progman", "Ptr", 0, "Ptr")
         DllCall("PostMessageW", "Ptr", hwnd ? hwnd : 0xFFFF, "UInt", 0x0112, "Ptr", 0xF170, "Ptr", 2) ; WM_SYSCOMMAND, SC_MONITORPOWER, off
         SetTimer(PowerModule._watchMonitors, 500)
+    }
+
+    ; ---------------- Sleep                         ------------------------------
+
+    ; Puts the PC to sleep after a short wait, so the key-up of the hotkey
+    ; isn't what wakes it. Stay-awake toggles don't block it: sleeping is
+    ; asked for. Modern Standby PCs refuse SetSuspendState (ERROR_NOT_SUPPORTED)
+    ; and enter standby when the screen turns off, so they get monitors off.
+    static Sleep() {
+        SetTimer(() => PowerModule._SleepNow(), -600)
+    }
+
+    static _SleepNow() {
+        caps := Buffer(128, 0)
+        known := DllCall("PowrProf\GetPwrCapabilities", "Ptr", caps, "UChar")
+        how := PowerModule.SleepMethod(known ? PowerModule.ReadSleepCaps(caps) : "")
+        StatusLog.Info("power: sleep (" how ")")
+        if (how = "suspend") {
+            if DllCall("PowrProf\SetSuspendState", "UChar", 0, "UChar", 0, "UChar", 0, "UChar")
+                return
+            StatusLog.Warn("power: SetSuspendState failed (error " A_LastError "); turning the monitors off instead")
+            how := "standby"
+        }
+        if (how = "standby")
+            return PowerModule._MonitorsOffNow()
+        StatusLog.Warn("power: sleep refused: this PC reports no sleep state")
+        Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Is Unavailable",
+            "This PC doesn't support sleep.")
+    }
+
+    ; Reads the sleep fields of a SYSTEM_POWER_CAPABILITIES buffer.
+    static ReadSleepCaps(caps) {
+        return { s1: NumGet(caps, 3, "UChar") != 0, s2: NumGet(caps, 4, "UChar") != 0,
+            s3: NumGet(caps, 5, "UChar") != 0, aoac: NumGet(caps, 25, "UChar") != 0 }
+    }
+
+    ; Pure: how to sleep for the PC's capabilities ("" when they couldn't be
+    ; read): "standby" (Modern Standby: turn the monitors off), "suspend"
+    ; (SetSuspendState, S1-S3) or "none". Unknown capabilities try suspend,
+    ; which falls back to standby if Windows refuses it.
+    static SleepMethod(caps) {
+        if !IsObject(caps)
+            return "suspend"
+        if caps.aoac
+            return "standby"
+        return caps.s1 || caps.s2 || caps.s3 ? "suspend" : "none"
     }
 
     static _CheckMonitorsWake() {
