@@ -256,9 +256,10 @@ class Power_Tests {
         Assert.Equal("Windows refused to sleep (error 5).", PowerModule.SuspendError(5))
     }
 
-    static Test_KeysDownIgnoresMouseButtons() {
+    static Test_KeysDownCountsKeysAndMouseButtons() {
         Assert.Equal(false, PowerModule.KeysDown((vk) => false))
-        Assert.Equal(false, PowerModule.KeysDown((vk) => vk = 1 || vk = 2 || vk = 4 || vk = 5 || vk = 6))
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 5), "XButton1")
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 1), "LButton")
         Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 0x14), "CapsLock")
         Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 0x5B), "LWin")
         Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 254))

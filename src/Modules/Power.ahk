@@ -412,7 +412,7 @@ class PowerModule {
 
     ; ---------------- Sleep                         ------------------------------
 
-    ; Puts the PC to sleep once every key is released (at most 3 seconds, as
+    ; Puts the PC to sleep once every key and mouse button is released (at most 3 seconds, as
     ; Windows hides key-ups from Hotkit on the lock screen), so releasing the
     ; hotkey isn't what wakes it. The wait is a Sleep, not a timer, so an exit
     ; schedule still gets to sleep before Hotkit ends. Stay-awake toggles don't
@@ -451,14 +451,10 @@ class PowerModule {
             throw Error(PowerModule.SuspendError(code))
     }
 
-    ; Pure-ish: whether any keyboard key (not a mouse button) is down by
-    ; isDown(vk).
+    ; Pure-ish: whether any key or mouse button is down by isDown(vk).
     static KeysDown(isDown) {
         loop 254 {
-            vk := A_Index
-            if (vk <= 6 && vk != 3) ; mouse buttons; 3 is Ctrl+Break
-                continue
-            if isDown(vk)
+            if isDown(A_Index)
                 return true
         }
         return false
