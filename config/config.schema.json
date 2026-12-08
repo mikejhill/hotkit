@@ -287,7 +287,7 @@
         },
         "power": {
           "type": "object",
-          "description": "Stay-awake toggles and monitors.off. On unless { \"enabled\": false }.",
+          "description": "Stay-awake toggles, monitors.off and power.sleep. On unless { \"enabled\": false }.",
           "properties": {
             "enabled": {
               "type": "boolean"

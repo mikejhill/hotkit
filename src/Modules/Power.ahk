@@ -2,7 +2,8 @@
 
 #Include %A_LineFile%\..\..\Lib\Toast.ahk
 
-; Stay-awake toggles and monitors-off, using only documented Windows calls:
+; Stay-awake toggles, monitors-off and sleep, using only documented Windows
+; calls:
 ;
 ;   keepAwake     the PC doesn't go to sleep (screen may still turn off)
 ;   keepScreenOn  the screen stays on, and the PC stays awake
@@ -29,6 +30,9 @@ class PowerModule {
     static Until := { keepAwake: "", keepScreenOn: "", keepUnlocked: "" }
     static Durations := [30, 60, 120, 240, 480]
     static MonitorsOffSince := 0
+    ; True while monitors are off for power.sleep on a Modern Standby PC: every
+    ; power request is released so the PC can enter standby.
+    static Standby := false
     static _savedScreenSaver := ""
     static _menu := ""
     static _subMenus := Map()
@@ -67,6 +71,8 @@ class PowerModule {
         reg("power.allOff", (*) => PowerModule.AllOff(), "Disable Keep Awake, Keep Screen On and Keep Unlocked")
         reg("monitors.off", (*) => PowerModule.MonitorsOff(),
             "Turn all monitors off until the next input; works with Keep Screen On")
+        reg("power.sleep", (*) => PowerModule.GoToSleep(),
+            "Put the PC to sleep, or into Modern Standby where the PC uses it")
     }
 
     static _Bind(name, value) => (minutes := 0, *) => PowerModule.Set(name, value, false, minutes)
@@ -83,8 +89,10 @@ class PowerModule {
         handoff := PowerModule.ReadHandoff()
         if (handoff.keepAwake || handoff.keepScreenOn || handoff.keepUnlocked) {
             if (handoff.monitorsOff) {
-                ; Keep the monitors off until the next input, as before the reload.
+                ; Keep the monitors off (and standby) until the next input, as
+                ; before the reload.
                 PowerModule.MonitorsOffSince := A_TickCount
+                PowerModule.Standby := handoff.standby
                 SetTimer(PowerModule._watchMonitors, 500)
             }
             for name in PowerModule.Names {
@@ -143,7 +151,8 @@ class PowerModule {
     ; Applies State to Windows: power request, screen saver, tray menu, tip and
     ; the time-limit check.
     static Apply() {
-        flags := PowerModule.Flags(PowerModule.State, PowerModule.MonitorsOffSince != 0)
+        flags := PowerModule.Flags(PowerModule.State, PowerModule.MonitorsOffSince != 0,
+            PowerModule.Standby && PowerModule.MonitorsOffSince != 0)
         DllCall("SetThreadExecutionState", "UInt", flags, "UInt")
         if (!PowerModule._ApplyScreenSaver(PowerModule.State.keepUnlocked)) {
             PowerModule.State.keepUnlocked := false
@@ -164,10 +173,13 @@ class PowerModule {
 
     ; Pure: the SetThreadExecutionState flags for a state. While monitors are
     ; switched off on purpose the display request is dropped (so it doesn't
-    ; wake them) and the PC is kept awake instead.
-    static Flags(state, monitorsOff := false) {
+    ; wake them) and the PC is kept awake instead. In standby (power.sleep on
+    ; a Modern Standby PC) every request is released.
+    static Flags(state, monitorsOff := false, standby := false) {
         display := state.keepScreenOn || state.keepUnlocked
         flags := PowerModule.ES_CONTINUOUS
+        if (standby)
+            return flags
         if (display || state.keepAwake)
             flags |= PowerModule.ES_SYSTEM_REQUIRED
         if (display && !monitorsOff)
@@ -393,8 +405,88 @@ class PowerModule {
         PowerModule.MonitorsOffSince := A_TickCount
         PowerModule.Apply()
         hwnd := DllCall("FindWindowW", "Str", "Progman", "Ptr", 0, "Ptr")
-        DllCall("PostMessageW", "Ptr", hwnd ? hwnd : 0xFFFF, "UInt", 0x0112, "Ptr", 0xF170, "Ptr", 2) ; WM_SYSCOMMAND, SC_MONITORPOWER, off
+        posted := DllCall("PostMessageW", "Ptr", hwnd ? hwnd : 0xFFFF, "UInt", 0x0112, "Ptr", 0xF170, "Ptr", 2) ; WM_SYSCOMMAND, SC_MONITORPOWER, off
         SetTimer(PowerModule._watchMonitors, 500)
+        return posted != 0
+    }
+
+    ; ---------------- Sleep                         ------------------------------
+
+    ; Puts the PC to sleep once every key and mouse button is released (at most 3 seconds, as
+    ; Windows hides key-ups from Hotkit on the lock screen), so releasing the
+    ; hotkey isn't what wakes it. The wait is a Sleep, not a timer, so an exit
+    ; schedule still gets to sleep before Hotkit ends. Stay-awake toggles don't
+    ; block it: sleeping is asked for.
+    ;
+    ; S1-S3: src\Helpers\Suspend.ahk calls SetSuspendState, which blocks until
+    ; resume; RunWait keeps this thread's messages flowing meanwhile, so
+    ; "sleep" schedules still run. Modern Standby PCs refuse SetSuspendState and
+    ; enter standby when the screen turns off, so they get monitors off with
+    ; Hotkit's own power requests released until the next input. That is best
+    ; effort: another program's power request can keep such a PC active.
+    ; Throws when the PC can't sleep, so schedules stop and hotkeys report it.
+    static GoToSleep() {
+        start := A_TickCount
+        while (PowerModule.KeysDown((vk) => GetKeyState(Format("vk{:02X}", vk), "P")) && A_TickCount - start < 3000)
+            Sleep(50)
+        Sleep(300)
+        caps := Buffer(128, 0)
+        known := DllCall("PowrProf\GetPwrCapabilities", "Ptr", caps, "UChar")
+        how := PowerModule.SleepMethod(known ? PowerModule.ReadSleepCaps(caps) : "")
+        StatusLog.Info("power: sleep (" how ")")
+        if (how = "standby") {
+            PowerModule.Standby := true
+            if PowerModule._MonitorsOffNow()
+                return
+            PowerModule.Standby := false
+            PowerModule.MonitorsOffSince := 0
+            SetTimer(PowerModule._watchMonitors, 0)
+            PowerModule.Apply()
+            throw Error("Windows didn't accept the request to turn the monitors off.")
+        }
+        if (how = "none")
+            throw Error("This PC doesn't support sleep.")
+        code := RunWait('"' A_AhkPath '" "' PowerModule.SuspendScript() '"', , "Hide")
+        if (code != 0)
+            throw Error(PowerModule.SuspendError(code))
+    }
+
+    ; Pure-ish: whether any key or mouse button is down by isDown(vk).
+    static KeysDown(isDown) {
+        loop 254 {
+            if isDown(A_Index)
+                return true
+        }
+        return false
+    }
+
+    static SuspendScript() => A_LineFile "\..\..\Helpers\Suspend.ahk"
+
+    ; Pure: the message for a Suspend.ahk exit code other than 0.
+    static SuspendError(code) {
+        if (code = 2)
+            return "The sleep helper failed."
+        if (code = 50) ; ERROR_NOT_SUPPORTED
+            return "Windows doesn't support sleep on this PC."
+        return "Windows refused to sleep (error " code ")."
+    }
+
+    ; Reads the sleep fields of a SYSTEM_POWER_CAPABILITIES buffer (byte
+    ; offsets from winnt.h: SystemS1-S3 at 3-5, AoAc at 20).
+    static ReadSleepCaps(caps) {
+        return { s1: NumGet(caps, 3, "UChar") != 0, s2: NumGet(caps, 4, "UChar") != 0,
+            s3: NumGet(caps, 5, "UChar") != 0, aoac: NumGet(caps, 20, "UChar") != 0 }
+    }
+
+    ; Pure: how to sleep for the PC's capabilities ("" when they couldn't be
+    ; read): "standby" (Modern Standby: turn the monitors off), "suspend"
+    ; (SetSuspendState, S1-S3) or "none". Unknown capabilities try suspend.
+    static SleepMethod(caps) {
+        if !IsObject(caps)
+            return "suspend"
+        if caps.aoac
+            return "standby"
+        return caps.s1 || caps.s2 || caps.s3 ? "suspend" : "none"
     }
 
     static _CheckMonitorsWake() {
@@ -402,6 +494,7 @@ class PowerModule {
             return SetTimer(PowerModule._watchMonitors, 0)
         if (PowerModule.InputSince(PowerModule.MonitorsOffSince, A_TickCount, A_TimeIdle)) {
             PowerModule.MonitorsOffSince := 0
+            PowerModule.Standby := false
             SetTimer(PowerModule._watchMonitors, 0)
             PowerModule.Apply()
         }
@@ -502,6 +595,7 @@ class PowerModule {
             IniWrite(PowerModule.Until.%name%, f, "power", name "Until")
         }
         IniWrite(PowerModule.MonitorsOffSince ? 1 : 0, f, "power", "monitorsOff")
+        IniWrite(PowerModule.MonitorsOffSince && PowerModule.Standby ? 1 : 0, f, "power", "standby")
         EnvSet(PowerModule.HandoffEnv, token)
     }
 
@@ -509,7 +603,7 @@ class PowerModule {
     ; so processes hotkit launches don't inherit it. Also removes handoffs left
     ; behind by reloads that never finished.
     static ReadHandoff() {
-        out := { keepAwake: false, keepScreenOn: false, keepUnlocked: false, monitorsOff: false,
+        out := { keepAwake: false, keepScreenOn: false, keepUnlocked: false, monitorsOff: false, standby: false,
             until: { keepAwake: "", keepScreenOn: "", keepUnlocked: "" } }
         token := EnvGet(PowerModule.HandoffEnv)
         EnvSet(PowerModule.HandoffEnv)
@@ -519,7 +613,7 @@ class PowerModule {
                 try {
                     written := IniRead(f, "power", "written", "")
                     if (PowerModule.HandoffFresh(written, A_Now)) {
-                        for name in ["keepAwake", "keepScreenOn", "keepUnlocked", "monitorsOff"]
+                        for name in ["keepAwake", "keepScreenOn", "keepUnlocked", "monitorsOff", "standby"]
                             out.%name% := IniRead(f, "power", name, 0) = 1
                         for name in PowerModule.Names {
                             endAt := IniRead(f, "power", name "Until", "")

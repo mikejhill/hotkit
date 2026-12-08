@@ -1,4 +1,4 @@
-# Stay Awake and Monitors Off
+# Stay Awake, Monitors Off and Sleep
 
 The `power` module adds three independent toggles and a monitors-off action.
 Every toggle starts **off**, is shown with a check mark under tray ›
@@ -15,6 +15,14 @@ on, the tray icon also shows a muted coral warning circle with a near-white
 
 `power.allOff` turns all three off. `monitors.off` turns every monitor off;
 any key press or mouse movement turns them back on.
+
+`power.sleep` puts the PC to sleep (S1–S3, via `SetSuspendState`), and
+fails with a message if Windows refuses. On a Modern Standby PC, which has no
+such sleep state, it turns the monitors off, which is how those PCs enter
+standby, and releases Hotkit's power requests until the next key press or
+mouse movement. That is best effort: another program's power request can keep
+the PC active with the screen off. The stay-awake toggles don't block it, and
+come back on wake.
 
 ## Time Limits
 

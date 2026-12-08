@@ -25,6 +25,11 @@ class Power_Tests {
         Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(), true))
     }
 
+    static Test_FlagsReleaseEverythingInStandby() {
+        Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(true, true, true), true, true))
+        Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(true), true, true))
+    }
+
     static Test_SummaryNamesStrongestToggle() {
         Assert.Equal("", PowerModule.Summary(Power_Tests.S()))
         Assert.Equal("Keep Awake", PowerModule.Summary(Power_Tests.S(true)))
@@ -210,6 +215,54 @@ class Power_Tests {
     static Test_ExitCallbackDoesNotCancelExit() {
         ; OnExit treats a non-zero return as "cancel the exit".
         Assert.Equal("", PowerModule._OnExit())
+    }
+
+    static Test_SleepMethodModernStandbyTurnsMonitorsOff() {
+        Assert.Equal("standby", PowerModule.SleepMethod({ s1: false, s2: false, s3: false, aoac: true }))
+        Assert.Equal("standby", PowerModule.SleepMethod({ s1: false, s2: false, s3: true, aoac: true }), "standby wins")
+    }
+
+    static Test_SleepMethodSuspendsOnS1ToS3() {
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: false, s2: false, s3: true, aoac: false }))
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: true, s2: false, s3: false, aoac: false }))
+        Assert.Equal("suspend", PowerModule.SleepMethod({ s1: false, s2: true, s3: false, aoac: false }))
+    }
+
+    static Test_SleepMethodNoneWithoutSleepStates() {
+        Assert.Equal("none", PowerModule.SleepMethod({ s1: false, s2: false, s3: false, aoac: false }))
+    }
+
+    static Test_SleepMethodUnknownCapabilitiesTrySuspend() {
+        Assert.Equal("suspend", PowerModule.SleepMethod(""))
+    }
+
+    static Test_ReadSleepCapsOffsets() {
+        caps := Buffer(128, 0)
+        NumPut("UChar", 1, caps, 5)
+        Assert.Equal(true, PowerModule.ReadSleepCaps(caps).s3)
+        Assert.Equal(false, PowerModule.ReadSleepCaps(caps).aoac)
+        NumPut("UChar", 1, caps, 25)
+        Assert.Equal(false, PowerModule.ReadSleepCaps(caps).aoac, "byte 25 is reserved")
+        NumPut("UChar", 1, caps, 20)
+        r := PowerModule.ReadSleepCaps(caps)
+        Assert.Equal(true, r.aoac)
+        Assert.Equal(false, r.s1)
+        Assert.Equal(false, r.s2)
+    }
+
+    static Test_SuspendErrorMessages() {
+        Assert.Equal("The sleep helper failed.", PowerModule.SuspendError(2))
+        Assert.Equal("Windows doesn't support sleep on this PC.", PowerModule.SuspendError(50))
+        Assert.Equal("Windows refused to sleep (error 5).", PowerModule.SuspendError(5))
+    }
+
+    static Test_KeysDownCountsKeysAndMouseButtons() {
+        Assert.Equal(false, PowerModule.KeysDown((vk) => false))
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 5), "XButton1")
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 1), "LButton")
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 0x14), "CapsLock")
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 0x5B), "LWin")
+        Assert.Equal(true, PowerModule.KeysDown((vk) => vk = 254))
     }
 
     static Test_UnknownToggleThrows() {
