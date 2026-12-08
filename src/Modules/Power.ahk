@@ -30,6 +30,9 @@ class PowerModule {
     static Until := { keepAwake: "", keepScreenOn: "", keepUnlocked: "" }
     static Durations := [30, 60, 120, 240, 480]
     static MonitorsOffSince := 0
+    ; True while monitors are off for power.sleep on a Modern Standby PC: every
+    ; power request is released so the PC can enter standby.
+    static Standby := false
     static _savedScreenSaver := ""
     static _menu := ""
     static _subMenus := Map()
@@ -68,7 +71,7 @@ class PowerModule {
         reg("power.allOff", (*) => PowerModule.AllOff(), "Disable Keep Awake, Keep Screen On and Keep Unlocked")
         reg("monitors.off", (*) => PowerModule.MonitorsOff(),
             "Turn all monitors off until the next input; works with Keep Screen On")
-        reg("power.sleep", (*) => PowerModule.Sleep(),
+        reg("power.sleep", (*) => PowerModule.GoToSleep(),
             "Put the PC to sleep, or into Modern Standby where the PC uses it")
     }
 
@@ -146,7 +149,8 @@ class PowerModule {
     ; Applies State to Windows: power request, screen saver, tray menu, tip and
     ; the time-limit check.
     static Apply() {
-        flags := PowerModule.Flags(PowerModule.State, PowerModule.MonitorsOffSince != 0)
+        flags := PowerModule.Flags(PowerModule.State, PowerModule.MonitorsOffSince != 0,
+            PowerModule.Standby && PowerModule.MonitorsOffSince != 0)
         DllCall("SetThreadExecutionState", "UInt", flags, "UInt")
         if (!PowerModule._ApplyScreenSaver(PowerModule.State.keepUnlocked)) {
             PowerModule.State.keepUnlocked := false
@@ -167,10 +171,13 @@ class PowerModule {
 
     ; Pure: the SetThreadExecutionState flags for a state. While monitors are
     ; switched off on purpose the display request is dropped (so it doesn't
-    ; wake them) and the PC is kept awake instead.
-    static Flags(state, monitorsOff := false) {
+    ; wake them) and the PC is kept awake instead. In standby (power.sleep on
+    ; a Modern Standby PC) every request is released.
+    static Flags(state, monitorsOff := false, standby := false) {
         display := state.keepScreenOn || state.keepUnlocked
         flags := PowerModule.ES_CONTINUOUS
+        if (standby)
+            return flags
         if (display || state.keepAwake)
             flags |= PowerModule.ES_SYSTEM_REQUIRED
         if (display && !monitorsOff)
@@ -403,41 +410,44 @@ class PowerModule {
     ; ---------------- Sleep                         ------------------------------
 
     ; Puts the PC to sleep after a short wait, so the key-up of the hotkey
-    ; isn't what wakes it. Stay-awake toggles don't block it: sleeping is
-    ; asked for. Modern Standby PCs refuse SetSuspendState (ERROR_NOT_SUPPORTED)
-    ; and enter standby when the screen turns off, so they get monitors off.
-    static Sleep() {
-        SetTimer(() => PowerModule._SleepNow(), -600)
-    }
-
-    static _SleepNow() {
+    ; isn't what wakes it. The wait is a Sleep, not a timer, so an exit
+    ; schedule still gets to sleep before Hotkit ends. Stay-awake toggles don't
+    ; block it: sleeping is asked for. Modern Standby PCs refuse
+    ; SetSuspendState and enter standby when the screen turns off, so they get
+    ; monitors off with every power request released until the next input.
+    static GoToSleep() {
+        Sleep(600)
         caps := Buffer(128, 0)
         known := DllCall("PowrProf\GetPwrCapabilities", "Ptr", caps, "UChar")
         how := PowerModule.SleepMethod(known ? PowerModule.ReadSleepCaps(caps) : "")
         StatusLog.Info("power: sleep (" how ")")
-        if (how = "suspend") {
-            if DllCall("PowrProf\SetSuspendState", "UChar", 0, "UChar", 0, "UChar", 0, "UChar")
-                return
-            StatusLog.Warn("power: SetSuspendState failed (error " A_LastError "); turning the monitors off instead")
-            how := "standby"
-        }
-        if (how = "standby")
+        if (how = "standby") {
+            PowerModule.Standby := true
             return PowerModule._MonitorsOffNow()
-        StatusLog.Warn("power: sleep refused: this PC reports no sleep state")
-        Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Is Unavailable",
-            "This PC doesn't support sleep.")
+        }
+        if (how = "none") {
+            StatusLog.Warn("power: sleep refused: this PC reports no sleep state")
+            return Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Is Unavailable",
+                "This PC doesn't support sleep.")
+        }
+        if DllCall("PowrProf\SetSuspendState", "UChar", 0, "UChar", 0, "UChar", 0, "UChar")
+            return
+        err := A_LastError
+        StatusLog.Warn("power: sleep failed: SetSuspendState error " err)
+        Toast.ShowToast({ color: "FF6060", fadeDelay: 8000 }, "Sleep Failed",
+            "Windows refused to sleep (error " err ").")
     }
 
-    ; Reads the sleep fields of a SYSTEM_POWER_CAPABILITIES buffer.
+    ; Reads the sleep fields of a SYSTEM_POWER_CAPABILITIES buffer (byte
+    ; offsets from winnt.h: SystemS1-S3 at 3-5, AoAc at 20).
     static ReadSleepCaps(caps) {
         return { s1: NumGet(caps, 3, "UChar") != 0, s2: NumGet(caps, 4, "UChar") != 0,
-            s3: NumGet(caps, 5, "UChar") != 0, aoac: NumGet(caps, 25, "UChar") != 0 }
+            s3: NumGet(caps, 5, "UChar") != 0, aoac: NumGet(caps, 20, "UChar") != 0 }
     }
 
     ; Pure: how to sleep for the PC's capabilities ("" when they couldn't be
     ; read): "standby" (Modern Standby: turn the monitors off), "suspend"
-    ; (SetSuspendState, S1-S3) or "none". Unknown capabilities try suspend,
-    ; which falls back to standby if Windows refuses it.
+    ; (SetSuspendState, S1-S3) or "none". Unknown capabilities try suspend.
     static SleepMethod(caps) {
         if !IsObject(caps)
             return "suspend"
@@ -451,6 +461,7 @@ class PowerModule {
             return SetTimer(PowerModule._watchMonitors, 0)
         if (PowerModule.InputSince(PowerModule.MonitorsOffSince, A_TickCount, A_TimeIdle)) {
             PowerModule.MonitorsOffSince := 0
+            PowerModule.Standby := false
             SetTimer(PowerModule._watchMonitors, 0)
             PowerModule.Apply()
         }

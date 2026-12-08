@@ -18,7 +18,9 @@ any key press or mouse movement turns them back on.
 
 `power.sleep` puts the PC to sleep (S1–S3, via `SetSuspendState`). On a
 Modern Standby PC, which has no such sleep state, it turns the monitors off,
-which is how those PCs enter standby. The stay-awake toggles don't block it.
+which is how those PCs enter standby, and releases Hotkit's power requests
+until the next key press or mouse movement. The stay-awake toggles don't block
+it, and come back on wake.
 
 ## Time Limits
 

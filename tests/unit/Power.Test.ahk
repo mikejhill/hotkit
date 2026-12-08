@@ -25,6 +25,11 @@ class Power_Tests {
         Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(), true))
     }
 
+    static Test_FlagsReleaseEverythingInStandby() {
+        Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(true, true, true), true, true))
+        Assert.Equal(0x80000000, PowerModule.Flags(Power_Tests.S(true), true, true))
+    }
+
     static Test_SummaryNamesStrongestToggle() {
         Assert.Equal("", PowerModule.Summary(Power_Tests.S()))
         Assert.Equal("Keep Awake", PowerModule.Summary(Power_Tests.S(true)))
@@ -237,6 +242,8 @@ class Power_Tests {
         Assert.Equal(true, PowerModule.ReadSleepCaps(caps).s3)
         Assert.Equal(false, PowerModule.ReadSleepCaps(caps).aoac)
         NumPut("UChar", 1, caps, 25)
+        Assert.Equal(false, PowerModule.ReadSleepCaps(caps).aoac, "byte 25 is reserved")
+        NumPut("UChar", 1, caps, 20)
         r := PowerModule.ReadSleepCaps(caps)
         Assert.Equal(true, r.aoac)
         Assert.Equal(false, r.s1)
