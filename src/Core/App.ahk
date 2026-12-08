@@ -212,6 +212,7 @@ class App {
         for p in App.Problems
             Bindings.problems.Push(p)
         App.RegisterCoreActions()
+        App.WatchHeldKeys()
         for m in App.Modules
             m.Register(cfg)
         for p in App._plugins {
@@ -325,6 +326,13 @@ class App {
         if (layerNote && !Bindings.problems.Length)
             Toast.ShowToast(layerNote.options, layerNote.title, layerNote.body)
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
+    }
+
+    ; See Bindings.ForgetHeldKeys.
+    static WatchHeldKeys() {
+        for name in Bindings.HeldKeyEvents
+            Schedules.On(name, (event) => (Bindings.ForgetHeldKeys(),
+                StatusLog.Info("keys: forgot held keys after " event)))
     }
 
     static LogSuspendChange() {

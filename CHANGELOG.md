@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A modifier held when the PC locks or sleeps, such as the CapsLock of Caps+Win+L or of a `power.sleep` binding, no longer stays down after you unlock or the PC wakes. Its bindings used to fire on plain keys until you pressed the modifier again.
+
 ## [2.6.0] - 2026-12-08
 
 ### Added

@@ -1225,6 +1225,21 @@ class Bindings {
         ActionRegistry.SafeInvoke(spec.action, spec.args)
     }
 
+    ; Windows doesn't show the keyboard hook a key's release while the session
+    ; is locked or the PC sleeps. A modifier held at that moment, such as the
+    ; CapsLock of Caps+Win+L or of a power.sleep binding, would otherwise stay
+    ; down for Hotkit after you return, so its bindings fire on plain keys.
+    ; AutoHotkey resets its own record only for a plain Win+L that no hotkey
+    ; takes. App runs ForgetHeldKeys on these events.
+    static HeldKeyEvents := ["unlock", "resume"]
+
+    ; Ends holds and latches, then forgets every key recorded as held.
+    static ForgetHeldKeys() {
+        Bindings.EndPending()
+        SimulatedKeys.winDown := { L: 0, R: 0 }
+        RemoteSessions.ForgetKeys()
+    }
+
     ; Ends every active hold (running onRelease) and latch (running onNextKey)
     ; and forgets held keys, before another program gets the keyboard and
     ; their releases or next keys can't be seen.

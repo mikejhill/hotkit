@@ -496,6 +496,33 @@ class Bindings_Tests {
         Assert.False(RemoteSessions.MustWait(true, 1, 10000, 10000), "gives up in case the client swallowed the release")
     }
 
+    static Test_ForgetHeldKeysResetsHookState() {
+        resets := 0
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => resets++
+        SimulatedKeys.down[0x14] := A_TickCount
+        SimulatedKeys.winDown := { L: A_TickCount, R: 0 }
+        try {
+            Bindings.ForgetHeldKeys()
+        } finally {
+            RemoteSessions.ResetHook := saved
+        }
+        Assert.Equal(1, resets, "AutoHotkey's hook is re-installed, which resets its key state")
+        Assert.Equal(0, SimulatedKeys.down.Count, "keys our hook saw go down are forgotten")
+        Assert.Equal(0, SimulatedKeys.winDown.L, "a held Win key is forgotten")
+    }
+
+    static Test_HeldKeysForgottenOnUnlockAndResume() {
+        Assert.Equal(["unlock", "resume"], Bindings.HeldKeyEvents)
+        ; Schedules.On throws for an event it doesn't know.
+        try {
+            for name in Bindings.HeldKeyEvents
+                Schedules.On(name, (*) => 0)
+        } finally {
+            Schedules.Reset([])
+        }
+    }
+
     static Test_RemoteSessionForwardsModifierAsRemoteKey() {
         idle := { pressed: false, released: false }
         held := RemoteSessions.Next(idle, "down", true)

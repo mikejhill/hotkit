@@ -252,15 +252,25 @@ class RemoteSessions {
         heldMs := held ? now - RemoteSessions._heldSince : 0
         if RemoteSessions.MustWait(SimulatedKeys.enabled, held, heldMs, RemoteSessions.MaxHoldMs)
             return
+        RemoteSessions.ForgetKeys()
+    }
+
+    ; Replaced by tests: re-installs AutoHotkey's keyboard hook, which resets
+    ; every key it records as held to up.
+    static ResetHook := () => InstallKeybdHook(true, true)
+
+    ; Forgets every key recorded as held, for when their releases went
+    ; unseen: re-installs AutoHotkey's keyboard hook (resetting its key
+    ; state), then ours ahead of it, as at startup. Presses are forgotten too:
+    ; a stand-in left down by a swallowed release is released.
+    static ForgetKeys() {
         RemoteSessions._heldSince := 0
         SimulatedKeys.down.Clear()
-        ; Forget presses too, as AutoHotkey is about to: release a stand-in
-        ; left down by a release the client swallowed.
         for m in RemoteSessions.modifiers {
             m.state := RemoteSessions.Next(m.state, "up", false)
             RemoteSessions._Sync(m)
         }
-        try InstallKeybdHook(true, true)
+        try RemoteSessions.ResetHook.Call()
         if SimulatedKeys.enabled
             try SimulatedKeys._Install()
     }
