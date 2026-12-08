@@ -13,7 +13,7 @@
 ;   --no-plugin-sync       do not regenerate the plugin include stub
 ;   --exit-after <ms>      exit automatically (used by end-to-end tests)
 class App {
-    static Version := "2.6.0"
+    static Version := "2.6.1"
     static Modules := [AppsModule, QuickWindowsModule, PlacementModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
     static Config := ""
     static ConfigPath := ""
@@ -212,6 +212,7 @@ class App {
         for p in App.Problems
             Bindings.problems.Push(p)
         App.RegisterCoreActions()
+        App.WatchHeldKeys()
         for m in App.Modules
             m.Register(cfg)
         for p in App._plugins {
@@ -325,6 +326,13 @@ class App {
         if (layerNote && !Bindings.problems.Length)
             Toast.ShowToast(layerNote.options, layerNote.title, layerNote.body)
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
+    }
+
+    ; See Bindings.HeldKeyEvents.
+    static WatchHeldKeys() {
+        Bindings.WatchHeldKeys((event, failure) => failure = ""
+            ? StatusLog.Info("keys: forgot held keys after " event)
+            : StatusLog.Warn("keys: couldn't forget held keys after " event ": " failure))
     }
 
     static LogSuspendChange() {

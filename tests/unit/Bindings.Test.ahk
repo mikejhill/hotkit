@@ -496,6 +496,56 @@ class Bindings_Tests {
         Assert.False(RemoteSessions.MustWait(true, 1, 10000, 10000), "gives up in case the client swallowed the release")
     }
 
+    static Test_ForgetHeldKeysResetsHookState() {
+        resets := 0
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => resets++
+        SimulatedKeys.down[0x14] := A_TickCount
+        SimulatedKeys.winDown := { L: A_TickCount, R: 0 }
+        try {
+            Bindings.ForgetHeldKeys()
+        } finally {
+            RemoteSessions.ResetHook := saved
+        }
+        Assert.Equal(1, resets, "AutoHotkey's hook is re-installed, which resets its key state")
+        Assert.Equal(0, SimulatedKeys.down.Count, "keys our hook saw go down are forgotten")
+        Assert.Equal(0, SimulatedKeys.winDown.L, "a held Win key is forgotten")
+    }
+
+    static Test_HeldKeysForgottenOnUnlockAndResume() {
+        resets := 0, done := []
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => resets++
+        Schedules.Reset([])
+        try {
+            Bindings.WatchHeldKeys((event, failure) => done.Push(event ":" failure))
+            Schedules.Fire("unlock")
+            Assert.Equal(1, resets, "unlock forgets held keys")
+            Schedules.Fire("resume")
+            Assert.Equal(2, resets, "resume forgets held keys")
+            Schedules.Fire("lock")
+            Assert.Equal(2, resets, "lock doesn't: keys are still held then")
+            Assert.Equal(["unlock:", "resume:"], done)
+        } finally {
+            RemoteSessions.ResetHook := saved
+            Schedules.Reset([])
+        }
+    }
+
+    static Test_ForgetHeldKeysReportsHookResetFailure() {
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => Bindings_Tests._ThrowNoHook()
+        try {
+            Assert.Equal("no hook", Bindings.ForgetHeldKeys())
+        } finally {
+            RemoteSessions.ResetHook := saved
+        }
+    }
+
+    static _ThrowNoHook() {
+        throw Error("no hook")
+    }
+
     static Test_RemoteSessionForwardsModifierAsRemoteKey() {
         idle := { pressed: false, released: false }
         held := RemoteSessions.Next(idle, "down", true)

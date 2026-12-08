@@ -207,12 +207,15 @@ class RemoteSessions {
             wasSent := m.sent
             m.state := RemoteSessions.Next(m.state, "release", false)
             RemoteSessions._Sync(m)
-            if (wasSent && window) {
-                if !RemoteSessions._owed.Has(window)
-                    RemoteSessions._owed[window] := []
-                RemoteSessions._owed[window].Push(m.remoteKey)
-            }
+            if (wasSent && window)
+                RemoteSessions._Owe(window, m.remoteKey)
         }
+    }
+
+    static _Owe(window, key) {
+        if !RemoteSessions._owed.Has(window)
+            RemoteSessions._owed[window] := []
+        RemoteSessions._owed[window].Push(key)
     }
 
     static _ReleaseHeld() {
@@ -252,16 +255,46 @@ class RemoteSessions {
         heldMs := held ? now - RemoteSessions._heldSince : 0
         if RemoteSessions.MustWait(SimulatedKeys.enabled, held, heldMs, RemoteSessions.MaxHoldMs)
             return
+        RemoteSessions.ForgetKeys()
+    }
+
+    ; Replaced by tests: re-installs AutoHotkey's keyboard hook, which resets
+    ; every key it records as held to up.
+    static ResetHook := () => InstallKeybdHook(true, true)
+
+    ; Forgets every key recorded as held, for when their releases went
+    ; unseen: re-installs AutoHotkey's keyboard hook (resetting its key
+    ; state), then ours ahead of it, as at startup. Presses are forgotten too:
+    ; a stand-in left down by a swallowed release is released, and owed to
+    ; the session window too when it isn't the active one (after unlock or
+    ; resume it may not be). Returns "" once both hooks are re-installed, else
+    ; what failed.
+    static ForgetKeys() {
         RemoteSessions._heldSince := 0
         SimulatedKeys.down.Clear()
-        ; Forget presses too, as AutoHotkey is about to: release a stand-in
-        ; left down by a release the client swallowed.
+        window := RemoteSessions._window
+        owe := window && WinExist("A") != window
         for m in RemoteSessions.modifiers {
+            wasSent := m.sent
             m.state := RemoteSessions.Next(m.state, "up", false)
             RemoteSessions._Sync(m)
+            if (wasSent && owe)
+                RemoteSessions._Owe(window, m.remoteKey)
         }
-        try InstallKeybdHook(true, true)
-        if SimulatedKeys.enabled
-            try SimulatedKeys._Install()
+        failure := ""
+        try {
+            RemoteSessions.ResetHook.Call()
+        } catch as e {
+            failure := e.Message
+        }
+        ; On failure SimulatedKeys' periodic re-install restores the order.
+        if SimulatedKeys.enabled {
+            try {
+                SimulatedKeys._Install()
+            } catch as e {
+                failure .= (failure = "" ? "" : "; ") "simulated-key hook: " e.Message
+            }
+        }
+        return failure
     }
 }
