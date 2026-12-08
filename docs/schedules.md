@@ -152,3 +152,6 @@ class BackupPlugin {
 
 `Schedules.On(event, fn)` calls `fn(event)` for any event in the table above.
 For `idle` and `active` it uses the default idle time of 10 minutes.
+`Schedules.On(event, fn, true)` calls `fn` before the event's schedules
+instead of after them. Hotkit uses it on `unlock` and `resume` to forget keys
+held when the PC locked or slept, before a slow schedule action runs.

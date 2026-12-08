@@ -328,11 +328,11 @@ class App {
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
     }
 
-    ; See Bindings.ForgetHeldKeys.
+    ; See Bindings.HeldKeyEvents.
     static WatchHeldKeys() {
-        for name in Bindings.HeldKeyEvents
-            Schedules.On(name, (event) => (Bindings.ForgetHeldKeys(),
-                StatusLog.Info("keys: forgot held keys after " event)))
+        Bindings.WatchHeldKeys((event, failure) => failure = ""
+            ? StatusLog.Info("keys: forgot held keys after " event)
+            : StatusLog.Warn("keys: couldn't forget held keys after " event ": " failure))
     }
 
     static LogSuspendChange() {

@@ -513,14 +513,37 @@ class Bindings_Tests {
     }
 
     static Test_HeldKeysForgottenOnUnlockAndResume() {
-        Assert.Equal(["unlock", "resume"], Bindings.HeldKeyEvents)
-        ; Schedules.On throws for an event it doesn't know.
+        resets := 0, done := []
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => resets++
+        Schedules.Reset([])
         try {
-            for name in Bindings.HeldKeyEvents
-                Schedules.On(name, (*) => 0)
+            Bindings.WatchHeldKeys((event, failure) => done.Push(event ":" failure))
+            Schedules.Fire("unlock")
+            Assert.Equal(1, resets, "unlock forgets held keys")
+            Schedules.Fire("resume")
+            Assert.Equal(2, resets, "resume forgets held keys")
+            Schedules.Fire("lock")
+            Assert.Equal(2, resets, "lock doesn't: keys are still held then")
+            Assert.Equal(["unlock:", "resume:"], done)
         } finally {
+            RemoteSessions.ResetHook := saved
             Schedules.Reset([])
         }
+    }
+
+    static Test_ForgetHeldKeysReportsHookResetFailure() {
+        saved := RemoteSessions.ResetHook
+        RemoteSessions.ResetHook := () => Bindings_Tests._ThrowNoHook()
+        try {
+            Assert.Equal("no hook", Bindings.ForgetHeldKeys())
+        } finally {
+            RemoteSessions.ResetHook := saved
+        }
+    }
+
+    static _ThrowNoHook() {
+        throw Error("no hook")
     }
 
     static Test_RemoteSessionForwardsModifierAsRemoteKey() {

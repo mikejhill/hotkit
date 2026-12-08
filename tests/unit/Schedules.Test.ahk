@@ -174,6 +174,14 @@ class Schedules_Tests {
         Assert.Equal("a:lock", Schedules_Tests.Runs[4])
     }
 
+    static Test_FirstHandlersRunBeforeSchedules() {
+        Schedules_Tests.Add('{ "name": "a", "on": "resume", "action": "test.act" }')
+        Schedules.On("resume", (event) => Schedules_Tests.Runs.Push("handler:" event))
+        Schedules.On("resume", (event) => Schedules_Tests.Runs.Push("first:" event), true)
+        Schedules.Fire("resume")
+        Assert.Equal(["first:resume", "a:resume", "handler:resume"], Schedules_Tests.Runs)
+    }
+
     static Test_OnRejectsUnknownEventAndNonCallable() {
         Assert.Throws(() => Schedules.On("boot", (*) => 0), "unknown event")
         Assert.Throws(() => Schedules.On("lock", "nope"), "not callable")

@@ -1230,14 +1230,29 @@ class Bindings {
     ; CapsLock of Caps+Win+L or of a power.sleep binding, would otherwise stay
     ; down for Hotkit after you return, so its bindings fire on plain keys.
     ; AutoHotkey resets its own record only for a plain Win+L that no hotkey
-    ; takes. App runs ForgetHeldKeys on these events.
+    ; takes.
     static HeldKeyEvents := ["unlock", "resume"]
 
+    ; Runs ForgetHeldKeys on HeldKeyEvents, before their schedules, then
+    ; done(event, failure) with ForgetHeldKeys' result.
+    static WatchHeldKeys(done := "") {
+        for name in Bindings.HeldKeyEvents
+            Schedules.On(name, (event) => Bindings._ForgetFor(event, done), true)
+    }
+
+    static _ForgetFor(event, done) {
+        failure := Bindings.ForgetHeldKeys()
+        if (done != "")
+            done.Call(event, failure)
+    }
+
     ; Ends holds and latches, then forgets every key recorded as held.
+    ; Returns "" once AutoHotkey's record is reset, else why it couldn't be.
     static ForgetHeldKeys() {
         Bindings.EndPending()
+        Bindings._winChordKeys := Map()
         SimulatedKeys.winDown := { L: 0, R: 0 }
-        RemoteSessions.ForgetKeys()
+        return RemoteSessions.ForgetKeys()
     }
 
     ; Ends every active hold (running onRelease) and latch (running onNextKey)

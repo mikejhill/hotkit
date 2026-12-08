@@ -38,6 +38,8 @@ class Schedules {
     ; Set by App.Restart so a reload doesn't count as exit.
     static Restarting := false
     static _handlers := Map()
+    ; Handlers registered with first: run before the event's schedules.
+    static _firstHandlers := Map()
     static _timers := []
     ; spec -> continuation of a schedule paused at a wait step.
     static _pending := Map()
@@ -59,6 +61,8 @@ class Schedules {
         Schedules.problems := problems is Array ? problems : []
         Schedules._handlers := Map()
         Schedules._handlers.CaseSense := "Off"
+        Schedules._firstHandlers := Map()
+        Schedules._firstHandlers.CaseSense := "Off"
         Schedules._lastTick := ""
         Schedules._handlerIdle := false
     }
@@ -337,14 +341,17 @@ class Schedules {
         return Schedules._byName.Has(String(name)) ? Schedules._byName[String(name)] : ""
     }
 
-    ; Plugins: Schedules.On("unlock", (event) => ...). Runs alongside schedules.
-    static On(event, fn) {
+    ; Plugins: Schedules.On("unlock", (event) => ...). Runs alongside schedules;
+    ; with first, before them (for Hotkit's own recovery, such as forgetting
+    ; held keys, that a slow schedule action must not hold up).
+    static On(event, fn, first := false) {
         name := Schedules.EventName(event)
         if !HasMethod(fn)
             throw TypeError("Schedules.On: handler for '" name "' is not callable.")
-        if !Schedules._handlers.Has(name)
-            Schedules._handlers[name] := []
-        Schedules._handlers[name].Push(fn)
+        handlers := first ? Schedules._firstHandlers : Schedules._handlers
+        if !handlers.Has(name)
+            handlers[name] := []
+        handlers[name].Push(fn)
     }
 
     ; ---------------- Parsing                       ------------------------------
@@ -484,17 +491,22 @@ class Schedules {
 
     ; Runs every schedule and handler for an event.
     static Fire(event) {
+        Schedules._CallHandlers(Schedules._firstHandlers, event)
         for spec in Schedules.specs {
             if spec.events.Has(event)
                 Schedules._RunLater(spec, event, spec.delay)
         }
-        if Schedules._handlers.Has(event) {
-            for fn in Schedules._handlers[event] {
-                try {
-                    fn.Call(event)
-                } catch as e {
-                    StatusLog.Warn("schedules: " event " handler failed: " e.Message)
-                }
+        Schedules._CallHandlers(Schedules._handlers, event)
+    }
+
+    static _CallHandlers(handlers, event) {
+        if !handlers.Has(event)
+            return
+        for fn in handlers[event] {
+            try {
+                fn.Call(event)
+            } catch as e {
+                StatusLog.Warn("schedules: " event " handler failed: " e.Message)
             }
         }
     }
@@ -588,6 +600,10 @@ class Schedules {
             return
         Schedules._handlerIdle := isIdle
         event := isIdle ? "idle" : "active"
+        if Schedules._firstHandlers.Has(event) {
+            for fn in Schedules._firstHandlers[event]
+                try fn.Call(event)
+        }
         if Schedules._handlers.Has(event) {
             for fn in Schedules._handlers[event]
                 try fn.Call(event)
@@ -764,7 +780,7 @@ class Schedules {
 
     static _Uses(events) {
         for event in events {
-            if Schedules._handlers.Has(event)
+            if Schedules._handlers.Has(event) || Schedules._firstHandlers.Has(event)
                 return true
             for spec in Schedules.specs {
                 if spec.events.Has(event)
