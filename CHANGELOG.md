@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-08
+
 ### Added
 - `power.sleep` action: puts the PC to sleep. On Modern Standby PCs it turns the monitors off, which enters standby.
 
