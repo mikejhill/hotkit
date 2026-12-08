@@ -1246,13 +1246,15 @@ class Bindings {
             done.Call(event, failure)
     }
 
-    ; Ends holds and latches, then forgets every key recorded as held.
-    ; Returns "" once AutoHotkey's record is reset, else why it couldn't be.
+    ; Forgets every key recorded as held, then ends holds and latches (whose
+    ; actions may take a while: the stale keys are gone by then). Returns ""
+    ; once AutoHotkey's record is reset, else why it couldn't be.
     static ForgetHeldKeys() {
-        Bindings.EndPending()
         Bindings._winChordKeys := Map()
         SimulatedKeys.winDown := { L: 0, R: 0 }
-        return RemoteSessions.ForgetKeys()
+        failure := RemoteSessions.ForgetKeys()
+        Bindings.EndPending()
+        return failure
     }
 
     ; Ends every active hold (running onRelease) and latch (running onNextKey)

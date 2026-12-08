@@ -180,6 +180,7 @@ class Schedules_Tests {
         Schedules.On("resume", (event) => Schedules_Tests.Runs.Push("first:" event), true)
         Schedules.Fire("resume")
         Assert.Equal(["first:resume", "a:resume", "handler:resume"], Schedules_Tests.Runs)
+        Assert.Throws(() => Schedules.On("idle", (*) => 0, true), "can't run first")
     }
 
     static Test_OnRejectsUnknownEventAndNonCallable() {

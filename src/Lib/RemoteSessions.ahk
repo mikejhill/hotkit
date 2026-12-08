@@ -207,12 +207,15 @@ class RemoteSessions {
             wasSent := m.sent
             m.state := RemoteSessions.Next(m.state, "release", false)
             RemoteSessions._Sync(m)
-            if (wasSent && window) {
-                if !RemoteSessions._owed.Has(window)
-                    RemoteSessions._owed[window] := []
-                RemoteSessions._owed[window].Push(m.remoteKey)
-            }
+            if (wasSent && window)
+                RemoteSessions._Owe(window, m.remoteKey)
         }
+    }
+
+    static _Owe(window, key) {
+        if !RemoteSessions._owed.Has(window)
+            RemoteSessions._owed[window] := []
+        RemoteSessions._owed[window].Push(key)
     }
 
     static _ReleaseHeld() {
@@ -262,14 +265,21 @@ class RemoteSessions {
     ; Forgets every key recorded as held, for when their releases went
     ; unseen: re-installs AutoHotkey's keyboard hook (resetting its key
     ; state), then ours ahead of it, as at startup. Presses are forgotten too:
-    ; a stand-in left down by a swallowed release is released. Returns ""
-    ; once AutoHotkey's hook is reset, else why it couldn't be.
+    ; a stand-in left down by a swallowed release is released, and owed to
+    ; the session window too when it isn't the active one (after unlock or
+    ; resume it may not be). Returns "" once AutoHotkey's hook is reset, else
+    ; why it couldn't be.
     static ForgetKeys() {
         RemoteSessions._heldSince := 0
         SimulatedKeys.down.Clear()
+        window := RemoteSessions._window
+        owe := window && WinExist("A") != window
         for m in RemoteSessions.modifiers {
+            wasSent := m.sent
             m.state := RemoteSessions.Next(m.state, "up", false)
             RemoteSessions._Sync(m)
+            if (wasSent && owe)
+                RemoteSessions._Owe(window, m.remoteKey)
         }
         failure := ""
         try {

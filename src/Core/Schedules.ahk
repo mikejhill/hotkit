@@ -343,11 +343,14 @@ class Schedules {
 
     ; Plugins: Schedules.On("unlock", (event) => ...). Runs alongside schedules;
     ; with first, before them (for Hotkit's own recovery, such as forgetting
-    ; held keys, that a slow schedule action must not hold up).
+    ; held keys, that a slow schedule action must not hold up). Not for idle
+    ; and active, whose schedules each have their own idle time.
     static On(event, fn, first := false) {
         name := Schedules.EventName(event)
         if !HasMethod(fn)
             throw TypeError("Schedules.On: handler for '" name "' is not callable.")
+        if (first && (name = "idle" || name = "active"))
+            throw ValueError("Schedules.On: '" name "' handlers can't run first.")
         handlers := first ? Schedules._firstHandlers : Schedules._handlers
         if !handlers.Has(name)
             handlers[name] := []
@@ -600,10 +603,6 @@ class Schedules {
             return
         Schedules._handlerIdle := isIdle
         event := isIdle ? "idle" : "active"
-        if Schedules._firstHandlers.Has(event) {
-            for fn in Schedules._firstHandlers[event]
-                try fn.Call(event)
-        }
         if Schedules._handlers.Has(event) {
             for fn in Schedules._handlers[event]
                 try fn.Call(event)
