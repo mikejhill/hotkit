@@ -267,8 +267,8 @@ class RemoteSessions {
     ; state), then ours ahead of it, as at startup. Presses are forgotten too:
     ; a stand-in left down by a swallowed release is released, and owed to
     ; the session window too when it isn't the active one (after unlock or
-    ; resume it may not be). Returns "" once AutoHotkey's hook is reset, else
-    ; why it couldn't be.
+    ; resume it may not be). Returns "" once both hooks are re-installed, else
+    ; what failed.
     static ForgetKeys() {
         RemoteSessions._heldSince := 0
         SimulatedKeys.down.Clear()
@@ -287,8 +287,14 @@ class RemoteSessions {
         } catch as e {
             failure := e.Message
         }
-        if SimulatedKeys.enabled
-            try SimulatedKeys._Install()
+        ; On failure SimulatedKeys' periodic re-install restores the order.
+        if SimulatedKeys.enabled {
+            try {
+                SimulatedKeys._Install()
+            } catch as e {
+                failure .= (failure = "" ? "" : "; ") "simulated-key hook: " e.Message
+            }
+        }
         return failure
     }
 }
