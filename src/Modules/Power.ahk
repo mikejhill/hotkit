@@ -405,14 +405,16 @@ class PowerModule {
         PowerModule.MonitorsOffSince := A_TickCount
         PowerModule.Apply()
         hwnd := DllCall("FindWindowW", "Str", "Progman", "Ptr", 0, "Ptr")
-        DllCall("PostMessageW", "Ptr", hwnd ? hwnd : 0xFFFF, "UInt", 0x0112, "Ptr", 0xF170, "Ptr", 2) ; WM_SYSCOMMAND, SC_MONITORPOWER, off
+        posted := DllCall("PostMessageW", "Ptr", hwnd ? hwnd : 0xFFFF, "UInt", 0x0112, "Ptr", 0xF170, "Ptr", 2) ; WM_SYSCOMMAND, SC_MONITORPOWER, off
         SetTimer(PowerModule._watchMonitors, 500)
+        return posted != 0
     }
 
     ; ---------------- Sleep                         ------------------------------
 
-    ; Puts the PC to sleep after a short wait, so the key-up of the hotkey
-    ; isn't what wakes it. The wait is a Sleep, not a timer, so an exit
+    ; Puts the PC to sleep once every key is released (at most 3 seconds, as
+    ; Windows hides key-ups from Hotkit on the lock screen), so releasing the
+    ; hotkey isn't what wakes it. The wait is a Sleep, not a timer, so an exit
     ; schedule still gets to sleep before Hotkit ends. Stay-awake toggles don't
     ; block it: sleeping is asked for.
     ;
@@ -424,20 +426,42 @@ class PowerModule {
     ; effort: another program's power request can keep such a PC active.
     ; Throws when the PC can't sleep, so schedules stop and hotkeys report it.
     static GoToSleep() {
-        Sleep(600)
+        start := A_TickCount
+        while (PowerModule.KeysDown((vk) => GetKeyState(Format("vk{:02X}", vk), "P")) && A_TickCount - start < 3000)
+            Sleep(50)
+        Sleep(300)
         caps := Buffer(128, 0)
         known := DllCall("PowrProf\GetPwrCapabilities", "Ptr", caps, "UChar")
         how := PowerModule.SleepMethod(known ? PowerModule.ReadSleepCaps(caps) : "")
         StatusLog.Info("power: sleep (" how ")")
         if (how = "standby") {
             PowerModule.Standby := true
-            return PowerModule._MonitorsOffNow()
+            if PowerModule._MonitorsOffNow()
+                return
+            PowerModule.Standby := false
+            PowerModule.MonitorsOffSince := 0
+            SetTimer(PowerModule._watchMonitors, 0)
+            PowerModule.Apply()
+            throw Error("Windows didn't accept the request to turn the monitors off.")
         }
         if (how = "none")
             throw Error("This PC doesn't support sleep.")
         code := RunWait('"' A_AhkPath '" "' PowerModule.SuspendScript() '"', , "Hide")
         if (code != 0)
             throw Error(PowerModule.SuspendError(code))
+    }
+
+    ; Pure-ish: whether any keyboard key (not a mouse button) is down by
+    ; isDown(vk).
+    static KeysDown(isDown) {
+        loop 254 {
+            vk := A_Index
+            if (vk <= 6 && vk != 3) ; mouse buttons; 3 is Ctrl+Break
+                continue
+            if isDown(vk)
+                return true
+        }
+        return false
     }
 
     static SuspendScript() => A_LineFile "\..\..\Helpers\Suspend.ahk"
