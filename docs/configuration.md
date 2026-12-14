@@ -468,6 +468,10 @@ checks on request.
 }
 ```
 
+When there are schedules, the tray menu has a *Schedules* item that opens the
+[Schedules window](schedules.md#schedules-window). `"schedules": false` under
+`tray` hides it; the `schedules.show` action still opens the window.
+
 ### Tray Icon
 
 Hotkit shows its own icon (`assets/hotkit.ico`) unless `tray.icon` names

@@ -44,12 +44,52 @@ or `on`. It runs whenever any of them fires.
 | `catchUp` | With `cron`: when a time passed unseen, because the PC was asleep or the clock jumped ahead, run once afterwards instead of skipping it. Default `false` |
 | `machines` | Only use this schedule on these computers, by name (`hostname` in a terminal). Useful when one config syncs to several PCs |
 | `description` | Your own note |
-| `enabled` | `false` skips the schedule |
+| `enabled` | `false` skips the schedule. It still appears in the Schedules window, as *Disabled* |
+| `allow` | What you can do to it [by hand](#schedules-window): `{ "run": false, "pause": false, "cancel": false }`. Each defaults to `true` |
 
 Problems, such as a bad cron field or an unknown action, appear with the
 other config problems (tray › *Show Config Problems*, and `--check`). Each run
-is written to the status log (`%LOCALAPPDATA%\hotkit\hotkit.log`).
+is written to the status log (`%LOCALAPPDATA%\hotkit\hotkit.log`) and to the
+schedule's history in the [Schedules window](#schedules-window).
 `schedule.run` runs a schedule by name, so you can bind a key to try one out.
+
+## Schedules Window
+
+Tray › *Schedules* (or the `schedules.show` action) opens a window that lists
+every schedule in the config, including disabled ones, ones for other PCs
+(`machines`), and ones with problems. For each schedule it shows:
+
+- its status: *Ready*, *Running*, *Waiting* (at a `wait` step), or *Paused*;
+- its triggers, steps, options, what it allows by hand, and its full config;
+- the next ten timed runs (`cron` and `every`), and the events it runs on;
+- its last 25 runs: when, what triggered it, the result (*OK*, *Failed*,
+  *Skipped*, *Cancelled*, or *Interrupted* when Hotkit stopped mid-run), how
+  long it took, and a log of each step and any error.
+
+The buttons act on the selected schedule:
+
+| Button | Does | Action | Turned off by |
+| --- | --- | --- | --- |
+| *Run Now* | Runs it now, even while paused | `schedule.run` | `"allow": { "run": false }` |
+| *Pause* / *Resume* | Skips its `cron`, `every`, and `on` triggers until resumed. Survives reloads | `schedule.pause`, `schedule.resume` | `"allow": { "pause": false }` |
+| *Cancel Wait* | Stops a run waiting at a `wait` step; its remaining steps don't run | `schedule.cancel` | `"allow": { "cancel": false }` |
+
+`allow` also applies to those actions from a key or the tray: for example,
+`schedule.run` on a schedule with `"allow": { "run": false }` fails with a
+message. Another schedule's `schedule.run` step still runs it, and a paused
+schedule still runs when another schedule calls it.
+
+```jsonc
+// Runs at 2 AM only; nobody can start or pause it by hand.
+{ "name": "nightly-backup", "cron": "0 2 * * *", "action": "run.wait", "args": ["backup.cmd"],
+  "allow": { "run": false, "pause": false } }
+```
+
+History and paused schedules are kept per PC in
+`%LOCALAPPDATA%\hotkit\schedules.json`, by schedule name, so give schedules
+a `name` to keep their history when you reorder the list. History of a
+schedule removed from the config is dropped. `every` runs count from when
+Hotkit started, so a reload starts their upcoming times over.
 
 ## Several Actions
 

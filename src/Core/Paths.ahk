@@ -53,6 +53,12 @@ class Paths {
         return dir "\state.json"
     }
 
+    ; Machine-local schedule run history and paused schedules.
+    static SchedulesFile() {
+        SplitPath(Paths.LogFile(), , &dir)
+        return dir "\schedules.json"
+    }
+
     ; Repository root (parent of src\).
     static RepoRoot() => Paths.Normalize(A_LineFile "\..\..\..")
     static ExampleConfig() => Paths.RepoRoot() "\config\config.example.json"

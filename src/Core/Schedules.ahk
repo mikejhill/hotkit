@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0
 
 #Include %A_LineFile%\..\..\Lib\Cron.ahk
+#Include %A_LineFile%\..\..\Lib\JSON.ahk
 #Include %A_LineFile%\..\ActionRegistry.ahk
 #Include %A_LineFile%\..\Config.ahk
 
@@ -22,13 +23,38 @@ class Schedules {
     static Events := ["startup", "reload", "exit", "lock", "unlock", "sleep", "resume", "idle", "active",
         "pluggedIn", "unplugged", "remoteConnect", "remoteDisconnect"]
     static Keys := ["name", "description", "action", "args", "actions", "continueOnError", "cron", "every", "on",
-        "delay", "idleAfter", "catchUp", "machines", "enabled"]
+        "delay", "idleAfter", "catchUp", "machines", "enabled", "allow"]
+    ; What a person may do to a schedule by hand (the Schedules window and the
+    ; schedule.* actions). Each defaults to true; "allow": { "run": false }
+    ; turns one off.
+    static AllowKeys := ["run", "pause", "cancel"]
+    ; Runs kept per schedule in the history, and log lines kept per run.
+    static HistoryLimit := 25
+    static LogLimit := 100
     ; At most ~24.8 days: SetTimer periods are 32-bit milliseconds.
     static MaxEveryMs := 24 * 86400000
     static DefaultIdleMs := 600000
     static IdlePollMs := 5000
     static specs := []
     static problems := []
+    ; Schedules from config that aren't running here: { name, source, reason, raw }
+    ; for disabled ones, ones for other PCs, and ones with problems.
+    static inactive := []
+    ; name -> [run records], oldest first. A record is { trigger, start, end,
+    ; result, reason, count, failures, log }; result is running, waiting, ok,
+    ; failed, cancelled, skipped, or interrupted (Hotkit stopped mid-run).
+    static history := Map()
+    ; name -> true for schedules paused by hand (their own triggers are skipped).
+    static paused := Map()
+    ; Machine-local file for history and paused schedules; "" keeps them in
+    ; memory only (tests, --check).
+    static StatePath := ""
+    ; Called with no arguments when a run starts, logs a step, or ends, and
+    ; when a schedule is paused or resumed (the Schedules window refreshes).
+    static OnChange := ""
+    ; Specs whose steps are running, innermost last: tells a schedule.run step
+    ; from a run by hand.
+    static _callers := []
     ; Test seams: Runner(spec, trigger) replaces running the steps;
     ; Delayer(fn, ms) calls fn after a wait step (a one-shot timer, so a wait
     ; never holds up cron checks or other schedules).
@@ -57,7 +83,13 @@ class Schedules {
     static Reset(problems := "") {
         Schedules.Stop()
         Schedules.specs := []
+        Schedules.inactive := []
         Schedules._byName := Map()
+        Schedules.history := Map()
+        Schedules.history.CaseSense := "Off"
+        Schedules.paused := Map()
+        Schedules.paused.CaseSense := "Off"
+        Schedules._callers := []
         Schedules.problems := problems is Array ? problems : []
         Schedules._handlers := Map()
         Schedules._handlers.CaseSense := "Off"
@@ -86,6 +118,7 @@ class Schedules {
             return ""
         }
         label := source
+        name := ""
         try {
             name := MapGet(raw, "name", "")
             if !(name is String)
@@ -97,13 +130,18 @@ class Schedules {
                     throw ValueError("unknown field '" key "'.")
             }
             if (raw.Has("enabled") && !raw["enabled"])
-                return ""
+                return Schedules._Inactive(raw, source, name, "Disabled")
             if (raw.Has("machines") && !Schedules.MachineMatches(raw["machines"], Schedules.Machine))
-                return ""
+                return Schedules._Inactive(raw, source, name, "Not used on this PC")
             steps := Schedules.ParseSteps(raw)
             spec := {
                 name: name != "" ? name : source,
                 source: source,
+                raw: raw,
+                allow: Schedules.ParseAllow(raw),
+                run: "",
+                everyText: "",
+                everyStart: "",
                 description: MapGet(raw, "description", ""),
                 steps: steps,
                 continueOnError: Schedules._Bool(raw, "continueOnError"),
@@ -126,6 +164,7 @@ class Schedules {
             }
             if raw.Has("every") {
                 spec.every := Schedules.ParseDuration(raw["every"], "every")
+                spec.everyText := raw["every"]
                 if (spec.every > Schedules.MaxEveryMs)
                     throw ValueError("'every' can be at most 24 days.")
             }
@@ -165,10 +204,32 @@ class Schedules {
             }
         } catch as e {
             Schedules.problems.Push(label ": " e.Message)
+            Schedules._Inactive(raw, source, name is String ? name : "", "Problem: " e.Message)
             return ""
         }
         Schedules.specs.Push(spec)
         return spec
+    }
+
+    static _Inactive(raw, source, name, reason) {
+        Schedules.inactive.Push({ name: name != "" ? name : source, source: source, reason: reason, raw: raw })
+        return ""
+    }
+
+    ; "allow": { "run": false, ... } -> { run, pause, cancel }. Throws ValueError.
+    static ParseAllow(raw) {
+        allow := { run: true, pause: true, cancel: true }
+        if !raw.Has("allow")
+            return allow
+        value := raw["allow"]
+        if !(value is Map)
+            throw ValueError("'allow' must be an object such as { `"run`": false }.")
+        for key in value {
+            if !Schedules._Includes(Schedules.AllowKeys, key)
+                throw ValueError("'allow' has unknown field '" key "'; use run, pause, or cancel.")
+            allow.%StrLower(key)% := Schedules._Bool(value, key, "allow." key)
+        }
+        return allow
     }
 
     ; The steps of a schedule: "action"/"args", or "actions", a list of action
@@ -217,10 +278,10 @@ class Schedules {
     }
 
     ; true/false field (JSON true and false load as 1 and 0). Throws ValueError.
-    static _Bool(raw, key) {
+    static _Bool(raw, key, label := key) {
         value := MapGet(raw, key, false)
         if !(value is Integer) || (value != 0 && value != 1)
-            throw ValueError("'" key "' must be true or false.")
+            throw ValueError("'" label "' must be true or false.")
         return value
     }
 
@@ -259,13 +320,16 @@ class Schedules {
             }
             chain := Schedules.RunLoop(spec)
             waits := Schedules._WaitingTarget(spec)
-            if (chain != "")
+            if (chain != "") {
                 Schedules.problems.Push(spec.source " (" spec.name "): schedule.run calls loop back: " chain ".")
-            else if (waits != "")
+                Schedules._Inactive(spec.raw, spec.source, spec.name, "Problem: schedule.run calls loop back: " chain ".")
+            } else if (waits != "") {
                 Schedules.problems.Push(spec.source " (" spec.name "): runs '" waits "', which has 'wait' steps; "
                     "exit and sleep schedules can't wait.")
-            else
+                Schedules._Inactive(spec.raw, spec.source, spec.name, "Problem: runs '" waits "', which has 'wait' steps.")
+            } else {
                 keep.Push(spec)
+            }
         }
         Schedules.specs := keep
         Schedules._byName := Map()
@@ -448,6 +512,7 @@ class Schedules {
                 spec.next.Push(expr.Next(now))
             anyCron := anyCron || spec.crons.Length
             if (spec.every) {
+                spec.everyStart := now
                 fn := Schedules._RunLater.Bind(Schedules, spec, "every", 0)
                 SetTimer(fn, spec.every)
                 Schedules._timers.Push(fn)
@@ -479,6 +544,8 @@ class Schedules {
         for spec, fn in Schedules._pending {
             try SetTimer(fn, 0)
             spec.running := false
+            Schedules._Log(spec, "Stopped: Hotkit reloaded or exited.")
+            Schedules._EndRun(spec, "cancelled")
         }
         Schedules._pending := Map()
         try SetTimer(Schedules._tickFn, 0)
@@ -551,8 +618,11 @@ class Schedules {
             else if (missedAt != "") {
                 if (spec.catchUp)
                     queue.Push({ spec: spec, at: missedAt, trigger: "cron (catch-up for " missedAt ")" })
-                else
+                else if !Schedules.IsPaused(spec) {
                     StatusLog.Info("schedule " spec.name ": skipped " missedAt ", missed while the PC was asleep or busy")
+                    Schedules._Skip(spec, "cron", "Missed " FormatTime(missedAt, "yyyy-MM-dd HH:mm")
+                        " while the PC was asleep or busy.")
+                }
             }
         }
         for item in Schedules.SortByTime(queue)
@@ -612,11 +682,17 @@ class Schedules {
     ; Runs a schedule's action now (the schedule.run action).
     ; Throws the first step error from before the schedule's first wait, so
     ; a schedule that calls this one stops too (unless continueOnError).
+    ; Run by hand (a key, the tray, the Schedules window), it needs
+    ; allow.run; as a step of another schedule, it doesn't. Either way it
+    ; runs while the schedule is paused.
     static RunNow(name) {
         spec := Schedules._Find(name)
         if (spec = "")
             throw ValueError("No schedule named '" name "'.")
-        failed := Schedules.Run(spec, "manual")
+        caller := Schedules._callers.Length ? Schedules._callers[Schedules._callers.Length] : ""
+        if (caller = "" && !spec.allow.run)
+            throw Error("The " spec.name " schedule can't be run by hand.")
+        failed := Schedules.Run(spec, caller = "" ? "manual" : "schedule.run from " caller.name, false)
         if (IsInteger(failed) && failed > 0 && spec.HasOwnProp("lastError")) {
             ; Already reported by RunSteps: a calling schedule won't report
             ; it again, and a hotkey's report shows the original message.
@@ -627,24 +703,41 @@ class Schedules {
         return failed
     }
 
-    static Run(spec, trigger) {
+    ; Runs a schedule for a trigger. Automatic triggers (cron, every, events)
+    ; are skipped while the schedule is paused.
+    static Run(spec, trigger, automatic := true) {
+        if (automatic && Schedules.IsPaused(spec)) {
+            StatusLog.Info("schedule " spec.name ": " trigger " skipped, paused")
+            return
+        }
         if (spec.running) {
             StatusLog.Warn("schedule " spec.name ": " trigger " skipped, it is still running")
+            Schedules._Skip(spec, trigger, "Skipped: the previous run hadn't finished.")
             return
         }
         StatusLog.Info("schedule " spec.name ": " trigger " -> " Schedules.Describe(spec.steps))
         spec.running := true
+        Schedules._BeginRun(spec, trigger)
         if HasMethod(Schedules.Runner) {
+            failed := 0
             try {
-                return Schedules.Runner.Call(spec, trigger)
+                failed := Schedules.Runner.Call(spec, trigger)
+                return failed
+            } catch as e {
+                failed := 1
+                Schedules._Log(spec, "Failed: " e.Message)
+                throw e
             } finally {
                 spec.running := false
+                Schedules._EndRun(spec, IsInteger(failed) && failed > 0 ? "failed" : "ok")
             }
         }
         try {
             return Schedules.RunSteps(spec)
         } catch as e {
             spec.running := false
+            Schedules._Log(spec, "Failed: " e.Message)
+            Schedules._EndRun(spec, "failed")
             throw e
         }
     }
@@ -664,16 +757,26 @@ class Schedules {
             if step.HasOwnProp("wait") {
                 fn := Schedules._Resume.Bind(Schedules, spec, i + 1)
                 Schedules._pending[spec] := fn
+                Schedules._Log(spec, "Waiting " Schedules.DurationText(step.wait) ".", "waiting")
                 Schedules.Delayer.Call(fn, step.wait)
                 return failed
             }
             try {
-                result := ActionRegistry.Invoke(step.action, step.args)
+                Schedules._callers.Push(spec)
+                try {
+                    result := ActionRegistry.Invoke(step.action, step.args)
+                } finally {
+                    Schedules._callers.Pop()
+                }
                 ; run.wait returns the program's exit code instead of throwing.
                 if (step.action = "run.wait" && IsInteger(result) && result != 0)
                     throw Error("the command exited with code " result ".")
+                Schedules._Log(spec, "OK: " Schedules.StepText(step) Schedules.ResultText(step, result), "running")
             } catch as e {
                 failed++
+                if IsObject(spec.run)
+                    spec.run.failures++
+                Schedules._Log(spec, "Failed: " Schedules.StepText(step) ": " e.Message)
                 if (failed = 1)
                     spec.lastError := e
                 if !e.HasOwnProp("scheduleReported") {
@@ -683,8 +786,10 @@ class Schedules {
                         ActionRegistry._DefaultOnError(step.action, e)
                 }
                 if (!spec.continueOnError) {
-                    if (i < spec.steps.Length)
+                    if (i < spec.steps.Length) {
                         StatusLog.Warn("schedule " spec.name ": " step.action " failed (" e.Message "), skipped the rest")
+                        Schedules._Log(spec, "Skipped the remaining steps.")
+                    }
                     break
                 }
                 StatusLog.Warn("schedule " spec.name ": " step.action " failed (" e.Message "), continuing")
@@ -692,6 +797,7 @@ class Schedules {
             i++
         }
         spec.running := false
+        Schedules._EndRun(spec, "ok")
         return failed
     }
 
@@ -704,6 +810,8 @@ class Schedules {
         } catch as e {
             spec.running := false
             StatusLog.Warn("schedule " spec.name ": " e.Message)
+            Schedules._Log(spec, "Failed: " e.Message)
+            Schedules._EndRun(spec, "failed")
         }
     }
 
@@ -712,6 +820,369 @@ class Schedules {
             SetTimer((*) => Schedules.Run(spec, trigger), -delayMs)
         else
             Schedules.Run(spec, trigger)
+    }
+
+    ; ---------------- By hand, status, and history  ------------------------------
+
+    static IsPaused(spec) => Schedules.paused.Has(spec.name)
+    static IsWaiting(spec) => Schedules._pending.Has(spec)
+
+    ; Pauses or resumes a schedule's own triggers (cron, every, on); it can
+    ; still be run by hand. Throws when there is no such schedule or it
+    ; doesn't allow pausing.
+    static SetPaused(name, on := true) {
+        spec := Schedules._Need(name)
+        if !spec.allow.pause
+            throw Error("The " spec.name " schedule can't be paused.")
+        on := !!on
+        if (on = Schedules.IsPaused(spec))
+            return
+        if (on)
+            Schedules.paused[spec.name] := true
+        else
+            Schedules.paused.Delete(spec.name)
+        StatusLog.Info("schedule " spec.name ": " (on ? "paused" : "resumed"))
+        Schedules.SaveState()
+        Schedules._Changed()
+    }
+
+    static TogglePaused(name) {
+        spec := Schedules._Need(name)
+        Schedules.SetPaused(spec.name, !Schedules.IsPaused(spec))
+    }
+
+    ; Cancels a run that is waiting at a wait step: its remaining steps don't
+    ; run. Throws when it isn't waiting or doesn't allow cancelling.
+    static Cancel(name) {
+        spec := Schedules._Need(name)
+        if !spec.allow.cancel
+            throw Error("The " spec.name " schedule's runs can't be cancelled.")
+        if !Schedules._pending.Has(spec)
+            throw Error("The " spec.name " schedule isn't waiting, so there is nothing to cancel.")
+        try SetTimer(Schedules._pending[spec], 0)
+        Schedules._pending.Delete(spec)
+        spec.running := false
+        StatusLog.Info("schedule " spec.name ": cancelled")
+        Schedules._Log(spec, "Cancelled by hand.")
+        Schedules._EndRun(spec, "cancelled")
+    }
+
+    static _Need(name) {
+        spec := Schedules._Find(name)
+        if (spec = "")
+            throw ValueError("No schedule named '" (IsObject(name) ? "{…}" : name) "'.")
+        return spec
+    }
+
+    ; "Ready", "Running", "Waiting", or "Paused" ("Waiting, Paused" while a
+    ; paused schedule's run by hand is still going).
+    static StatusText(spec) {
+        busy := !spec.running ? "" : Schedules._pending.Has(spec) ? "Waiting" : "Running"
+        if Schedules.IsPaused(spec)
+            return busy = "" ? "Paused" : busy ", Paused"
+        return busy = "" ? "Ready" : busy
+    }
+
+    ; "cron 0 19 * * *; every 30m; on lock, unlock (after 5s)".
+    static TriggerText(spec) {
+        parts := []
+        for expr in spec.crons
+            parts.Push("cron " expr.text)
+        if (spec.every)
+            parts.Push("every " spec.everyText)
+        if (spec.events.Count) {
+            names := ""
+            for event in Schedules.Events {
+                if spec.events.Has(event)
+                    names .= (names = "" ? "" : ", ") event
+            }
+            parts.Push("on " names (spec.delay ? " (after " Schedules.DurationText(spec.delay) ")" : ""))
+        }
+        return Schedules._Join(parts, "; ")
+    }
+
+    ; 1500 -> "1.5s", 90000 -> "1m 30s", 5400000 -> "1h 30m", 86405000 -> "1d 5s".
+    static DurationText(ms) {
+        if (ms < 60000)
+            return (Mod(ms, 1000) ? Round(ms / 1000, 1) : ms // 1000) "s"
+        sec := ms // 1000
+        parts := []
+        for unit in [[sec // 86400, "d"], [Mod(sec, 86400) // 3600, "h"], [Mod(sec, 3600) // 60, "m"], [Mod(sec, 60), "s"]] {
+            if (unit[1])
+                parts.Push(unit[1] unit[2])
+        }
+        return Schedules._Join(parts, " ")
+    }
+
+    ; One step for logs: "theme.set ["dark"]" or "wait 2s".
+    static StepText(step) {
+        if step.HasOwnProp("wait")
+            return "wait " Schedules.DurationText(step.wait)
+        return step.action (step.args.Length ? " " JSON.Stringify(step.args) : "")
+    }
+
+    ; What a step returned, worth logging: run.wait's exit code, or text.
+    static ResultText(step, result) {
+        if (step.action = "run.wait" && result is Integer)
+            return " (exit code " result ")"
+        if (result is String && result != "")
+            return " (" (StrLen(result) > 200 ? SubStr(result, 1, 200) "…" : result) ")"
+        return ""
+    }
+
+    ; The next `count` timed runs after `now`, soonest first: [{ at, trigger }]
+    ; with at as YYYYMMDDHHMISS. Events aren't timed, so they aren't listed;
+    ; every times count from when the schedules started.
+    static Upcoming(spec, now := A_Now, count := 10) {
+        items := []
+        for expr in spec.crons {
+            t := now
+            loop count {
+                t := expr.Next(t)
+                if (t = "")
+                    break
+                items.Push({ at: t, trigger: "cron " expr.text })
+            }
+        }
+        if (spec.every && spec.everyStart != "") {
+            step := spec.every // 1000
+            k := Max(0, DateDiff(now, spec.everyStart, "Seconds")) // step + 1
+            loop count
+                items.Push({ at: DateAdd(spec.everyStart, (k + A_Index - 1) * step, "Seconds"), trigger: "every " spec.everyText })
+        }
+        out := []
+        for item in Schedules.SortByTime(items) {
+            if (out.Length && out[out.Length].at = item.at) {
+                out[out.Length] := { at: item.at, trigger: out[out.Length].trigger ", " item.trigger }
+                continue
+            }
+            if (out.Length = count)
+                break
+            out.Push(item)
+        }
+        return out
+    }
+
+    ; A schedule's config as indented JSON, true and false shown as such.
+    static ConfigText(raw, newline := "`n") => JSON.Stringify(Schedules._ForJson(raw, ""), { pretty: true, newline: newline })
+
+    static BoolKeys := ["continueOnError", "catchUp", "enabled", "allow.run", "allow.pause", "allow.cancel"]
+
+    static _ForJson(value, path) {
+        if (value is Map) {
+            out := Map()
+            for key, item in value
+                out[key] := Schedules._ForJson(item, path = "" ? key : path "." key)
+            return out
+        }
+        if (value is Array) {
+            out := []
+            for item in value
+                out.Push(Schedules._ForJson(item, path "[]"))
+            return out
+        }
+        if (value is Integer && (value = 0 || value = 1) && Schedules._Includes(Schedules.BoolKeys, path))
+            return value ? JSON.True : JSON.False
+        return value
+    }
+
+    ; A schedule's past runs, oldest first.
+    static History(name) => Schedules.history.Has(name) ? Schedules.history[name] : []
+
+    static _BeginRun(spec, trigger) {
+        rec := { trigger: trigger, start: A_Now, end: "", result: "running", reason: "", count: 1, failures: 0, log: [] }
+        spec.run := rec
+        Schedules._Push(spec.name, rec)
+        Schedules._Log(spec, "Started: " trigger ".")
+        Schedules.SaveState()
+    }
+
+    ; Adds a line to the log of spec's current run; state, when given,
+    ; becomes the run's result so far (running or waiting).
+    static _Log(spec, text, state := "") {
+        rec := spec.HasOwnProp("run") ? spec.run : ""
+        if !IsObject(rec)
+            return
+        if (state != "")
+            rec.result := state
+        rec.log.Push(FormatTime(, "HH:mm:ss") "  " text)
+        ; Keep the first line, which says what started the run.
+        if (rec.log.Length > Schedules.LogLimit)
+            rec.log.RemoveAt(2)
+        Schedules._Changed()
+    }
+
+    ; Ends spec's current run: ok (becomes failed when a step failed), failed,
+    ; or cancelled.
+    static _EndRun(spec, result) {
+        rec := spec.HasOwnProp("run") ? spec.run : ""
+        if !IsObject(rec)
+            return
+        spec.run := ""
+        if (result = "ok" && rec.failures)
+            result := "failed"
+        if (result = "failed")
+            rec.failures := Max(rec.failures, 1)
+        rec.result := result
+        rec.end := A_Now
+        if (result = "ok")
+            rec.log.Push(FormatTime(, "HH:mm:ss") "  Finished.")
+        else if (result = "failed")
+            rec.log.Push(FormatTime(, "HH:mm:ss") "  Finished with " rec.failures " failed step" (rec.failures = 1 ? "" : "s") ".")
+        Schedules.SaveState()
+        Schedules._Changed()
+    }
+
+    ; Records a trigger that didn't run. Repeats of the same reason in a row
+    ; share one record with a count, so a busy schedule doesn't flood the history.
+    static _Skip(spec, trigger, why) {
+        list := Schedules.History(spec.name)
+        last := list.Length ? list[list.Length] : ""
+        if (IsObject(last) && last.result = "skipped" && last.reason = why) {
+            last.count++
+            last.end := A_Now
+        } else {
+            Schedules._Push(spec.name, { trigger: trigger, start: A_Now, end: A_Now, result: "skipped", reason: why,
+                count: 1, failures: 0, log: [FormatTime(, "HH:mm:ss") "  " why] })
+        }
+        Schedules.SaveState()
+        Schedules._Changed()
+    }
+
+    static _Push(name, rec) {
+        if !Schedules.history.Has(name)
+            Schedules.history[name] := []
+        list := Schedules.history[name]
+        list.Push(rec)
+        while (list.Length > Schedules.HistoryLimit)
+            list.RemoveAt(1)
+    }
+
+    static _Changed() {
+        if HasMethod(Schedules.OnChange)
+            try Schedules.OnChange.Call()
+    }
+
+    ; Names of every configured schedule, running here or not.
+    static _KnownNames() {
+        names := Map()
+        names.CaseSense := "Off"
+        for spec in Schedules.specs
+            names[spec.name] := true
+        for item in Schedules.inactive
+            names[item.name] := true
+        return names
+    }
+
+    ; Writes history and paused schedules to StatePath. History of schedules
+    ; no longer in the config is dropped.
+    static SaveState() {
+        path := Schedules.StatePath
+        if (path = "")
+            return
+        known := Schedules._KnownNames()
+        hist := Map()
+        for name, list in Schedules.history {
+            if known.Has(name)
+                hist[name] := list
+        }
+        paused := []
+        for name in Schedules.paused
+            paused.Push(name)
+        try {
+            SplitPath(path, , &dir)
+            if (dir != "" && !DirExist(dir))
+                DirCreate(dir)
+            f := FileOpen(path ".tmp", "w", "UTF-8-RAW")
+            f.Write(JSON.Stringify(Map("paused", paused, "history", hist)))
+            f.Close()
+            FileMove(path ".tmp", path, true)
+        } catch as e {
+            StatusLog.Warn("schedules: couldn't save history: " e.Message)
+        }
+    }
+
+    ; Reads StatePath after the config is loaded. Runs that were still going
+    ; when Hotkit stopped become "interrupted".
+    static LoadState() {
+        path := Schedules.StatePath
+        if (path = "" || !FileExist(path))
+            return
+        try {
+            data := JSON.Parse(FileRead(path, "UTF-8"))
+        } catch as e {
+            StatusLog.Warn("schedules: couldn't read " path ": " e.Message)
+            return
+        }
+        if !(data is Map)
+            return
+        paused := MapGet(data, "paused", [])
+        if (paused is Array) {
+            for name in paused {
+                spec := Schedules._Find(name)
+                if (spec != "" && spec.allow.pause)
+                    Schedules.paused[spec.name] := true
+            }
+        }
+        known := Schedules._KnownNames()
+        hist := MapGet(data, "history", "")
+        if !(hist is Map)
+            return
+        for name, list in hist {
+            if (!known.Has(name) || !(list is Array))
+                continue
+            records := []
+            for item in list {
+                rec := Schedules.RecordFrom(item)
+                if IsObject(rec)
+                    records.Push(rec)
+            }
+            while (records.Length > Schedules.HistoryLimit)
+                records.RemoveAt(1)
+            Schedules.history[name] := records
+        }
+    }
+
+    ; A saved run record (a Map), checked; "" when unusable.
+    static RecordFrom(item) {
+        if !(item is Map)
+            return ""
+        rec := { trigger: Schedules._Text(item, "trigger"), start: Schedules._Text(item, "start"),
+            end: Schedules._Text(item, "end"), result: Schedules._Text(item, "result"),
+            reason: Schedules._Text(item, "reason"), count: 1, failures: 0, log: [] }
+        if !RegExMatch(rec.start, "^\d{14}$")
+            return ""
+        if !RegExMatch(rec.end, "^(\d{14})?$")
+            rec.end := ""
+        for key in ["count", "failures"] {
+            value := MapGet(item, key, "")
+            if (value is Integer && value >= 0)
+                rec.%key% := value
+        }
+        lines := MapGet(item, "log", [])
+        if (lines is Array) {
+            for line in lines {
+                if !IsObject(line)
+                    rec.log.Push(String(line))
+            }
+        }
+        if (rec.result = "running" || rec.result = "waiting") {
+            rec.result := "interrupted"
+            rec.log.Push("Hotkit stopped before this run finished.")
+        }
+        return rec
+    }
+
+    static _Text(item, key) {
+        value := MapGet(item, key, "")
+        return IsObject(value) ? "" : String(value)
+    }
+
+    static _Join(parts, sep) {
+        out := ""
+        for part in parts
+            out .= (A_Index = 1 ? "" : sep) part
+        return out
     }
 
     ; ---------------- Windows events                ------------------------------

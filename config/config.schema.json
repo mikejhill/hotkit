@@ -492,6 +492,10 @@
     "tray": {
       "type": "object",
       "properties": {
+        "schedules": {
+          "type": "boolean",
+          "description": "Show the Schedules item, which opens the Schedules window, when there are schedules (default true)."
+        },
         "icon": {
           "description": "Tray icon. Omit for the bundled hotkit icon. A path to an .ico, .dll or .exe (relative paths resolve next to config.json; bare names like shell32.dll also search System32), or { file, index } to pick an icon from a multi-icon file. An unusable icon falls back to the default and is listed as a config problem.",
           "oneOf": [
@@ -961,6 +965,25 @@
         "enabled": {
           "type": "boolean",
           "description": "false skips the schedule."
+        },
+        "allow": {
+          "type": "object",
+          "description": "What you can do to this schedule by hand, from the Schedules window (tray › Schedules) or the schedule.* actions. Each defaults to true.",
+          "properties": {
+            "run": {
+              "type": "boolean",
+              "description": "Run it now by hand (Run Now, schedule.run from a key or the tray). Other schedules can still run it with a schedule.run step."
+            },
+            "pause": {
+              "type": "boolean",
+              "description": "Pause and resume its cron, every, and on triggers."
+            },
+            "cancel": {
+              "type": "boolean",
+              "description": "Cancel a run that is waiting at a wait step."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

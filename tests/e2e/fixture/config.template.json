@@ -11,6 +11,10 @@
   "layouts": { "e2e": { "windows": [
     { "match": { "title": "^hotkit-e2e-win B$" }, "placement": { "snap": "topLeft" } },
     { "rule": "e2eRight", "placement": { "snap": "bottomRight" } } ] } },
+  "schedules": [
+    { "name": "e2eRun", "on": "remoteConnect", "action": "probe.mark", "args": ["scheduled"] },
+    { "name": "e2eLocked", "on": "remoteConnect", "action": "probe.mark", "args": ["locked"], "allow": { "run": false } }
+  ],
   "bindings": [
     { "keys": ">^>!F20", "action": "probe.mark", "args": ["simple"] },
     { "keys": ">^>!F19", "action": "probe.mark", "args": ["grouped"], "group": "g" },
@@ -20,6 +24,7 @@
         "doubleTap": { "action": "probe.mark", "args": ["doubleTap"] },
         "doubleTapMs": 400 } },
     { "keys": ">^>!F16", "action": "osd.toggle" },
+    { "keys": ">^>!F2", "action": "schedules.show" },
     { "keys": ">^>!F15", "action": "app.exit" },
     { "keys": ">^>!F13", "action": "app.toggle", "args": ["e2ewin"] },
     { "keys": ">^>!F14", "action": "layout.edit" },

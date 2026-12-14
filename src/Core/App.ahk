@@ -279,6 +279,9 @@ class App {
         } catch as e {
             Bindings.problems.Push("Couldn't watch for settings.suspendWhenActive windows: " e.Message)
         }
+        Schedules.StatePath := Paths.SchedulesFile()
+        Schedules.LoadState()
+        Schedules.OnChange := () => ScheduleManager.OnSchedulesChanged()
         ; Before Tray.Build, so a problem here gets the tray's problems item.
         try {
             Schedules.Start()
@@ -357,6 +360,10 @@ class App {
         reg("app.showProblems", (*) => App.ShowProblems(), "List config problems")
         reg("app.checkForUpdates", (*) => Updates.Check(true), "Check GitHub for a newer Hotkit release")
         reg("schedule.run", (name) => Schedules.RunNow(name), "Run a schedule's action now", "name")
+        reg("schedule.pause", (name) => Schedules.SetPaused(name, true), "Pause a schedule: its cron, every, and on triggers are skipped until it's resumed", "name")
+        reg("schedule.resume", (name) => Schedules.SetPaused(name, false), "Resume a paused schedule", "name")
+        reg("schedule.cancel", (name) => Schedules.Cancel(name), "Cancel a schedule's run that is waiting at a wait step", "name")
+        reg("schedules.show", (*) => ScheduleManager.Show(), "Open the Schedules window")
         reg("app.update", (*) => Updates.Install(), "Install the newer Hotkit release and reload (checks first if none is known)")
         reg("bindings.toggleGroup", (name) => App.ToggleGroup(name), "Turn a binding group on or off", "group")
         reg("bindings.enableGroup", (name) => Bindings.SetGroup(name, true), "Turn a binding group on", "group")
