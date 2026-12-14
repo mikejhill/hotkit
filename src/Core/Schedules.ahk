@@ -43,7 +43,7 @@ class Schedules {
     ; name -> [run records], oldest first. A record is { trigger, start, end,
     ; result, reason, count, failures, log }; result is running, waiting, ok,
     ; failed, cancelled, skipped, or interrupted (Hotkit stopped mid-run).
-    static history := Map()
+    static runs := Map()
     ; name -> true for schedules paused by hand (their own triggers are skipped).
     static paused := Map()
     ; Machine-local file for history and paused schedules; "" keeps them in
@@ -85,8 +85,8 @@ class Schedules {
         Schedules.specs := []
         Schedules.inactive := []
         Schedules._byName := Map()
-        Schedules.history := Map()
-        Schedules.history.CaseSense := "Off"
+        Schedules.runs := Map()
+        Schedules.runs.CaseSense := "Off"
         Schedules.paused := Map()
         Schedules.paused.CaseSense := "Off"
         Schedules._callers := []
@@ -987,7 +987,7 @@ class Schedules {
     }
 
     ; A schedule's past runs, oldest first.
-    static History(name) => Schedules.history.Has(name) ? Schedules.history[name] : []
+    static History(name) => Schedules.runs.Has(name) ? Schedules.runs[name] : []
 
     static _BeginRun(spec, trigger) {
         rec := { trigger: trigger, start: A_Now, end: "", result: "running", reason: "", count: 1, failures: 0, log: [] }
@@ -1050,9 +1050,9 @@ class Schedules {
     }
 
     static _Push(name, rec) {
-        if !Schedules.history.Has(name)
-            Schedules.history[name] := []
-        list := Schedules.history[name]
+        if !Schedules.runs.Has(name)
+            Schedules.runs[name] := []
+        list := Schedules.runs[name]
         list.Push(rec)
         while (list.Length > Schedules.HistoryLimit)
             list.RemoveAt(1)
@@ -1082,7 +1082,7 @@ class Schedules {
             return
         known := Schedules._KnownNames()
         hist := Map()
-        for name, list in Schedules.history {
+        for name, list in Schedules.runs {
             if known.Has(name)
                 hist[name] := list
         }
@@ -1139,7 +1139,7 @@ class Schedules {
             }
             while (records.Length > Schedules.HistoryLimit)
                 records.RemoveAt(1)
-            Schedules.history[name] := records
+            Schedules.runs[name] := records
         }
     }
 

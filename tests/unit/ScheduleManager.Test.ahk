@@ -117,11 +117,11 @@ class ScheduleHistory_Tests {
         Assert.Equal("failed", rec.result)
         Assert.Equal(1, rec.failures)
         Assert.True(RegExMatch(rec.end, "^\d{14}$"), "ended")
-        log := ScheduleManager._Lines(rec.log)
-        Assert.Contains(log, "Started: lock.")
-        Assert.Contains(log, "OK: test.one")
-        Assert.Contains(log, "Failed: test.boom: nope")
-        Assert.Contains(log, "Finished with 1 failed step.")
+        text := ScheduleManager._Lines(rec.log)
+        Assert.Contains(text, "Started: lock.")
+        Assert.Contains(text, "OK: test.one")
+        Assert.Contains(text, "Failed: test.boom: nope")
+        Assert.Contains(text, "Finished with 1 failed step.")
         Assert.Equal(["test.boom: nope"], ScheduleHistory_Tests.Errors, "still reported like a hotkey's")
     }
 
@@ -257,7 +257,7 @@ class ScheduleHistory_Tests {
             Assert.Equal("ok", ScheduleHistory_Tests.Last("a").result)
             Assert.Equal("interrupted", ScheduleHistory_Tests.Last("w").result)
             Assert.Contains(ScheduleManager._Lines(ScheduleHistory_Tests.Last("w").log), "Hotkit stopped")
-            Assert.False(Schedules.history.Has("gone"))
+            Assert.False(Schedules.runs.Has("gone"))
         } finally {
             Schedules.StatePath := ""
             try FileDelete(path)
