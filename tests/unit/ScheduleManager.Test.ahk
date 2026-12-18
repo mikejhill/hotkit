@@ -134,6 +134,14 @@ class ScheduleHistory_Tests {
         Assert.Contains(ScheduleManager.DetailsText(s, "20261214153000"), "Problem:          Unknown action 'no.such'.")
     }
 
+    static Test_ResumeSkipsCronTimesMissedWhilePaused() {
+        s := ScheduleHistory_Tests.Add('{ "name": "c", "cron": "0 7 * * *", "catchUp": true, "action": "test.one" }')
+        s.next := [s.crons[1].Next("20261127060000")]
+        Schedules.SetPaused("c")
+        Schedules.SetPaused("c", false)
+        Assert.True(s.next[1] > "20261127070000", "cursor moved past the paused time")
+    }
+
     static Test_TogglePaused() {
         s := ScheduleHistory_Tests.Add('{ "name": "p", "every": "1h", "action": "test.one" }')
         Schedules.TogglePaused("p")
@@ -427,7 +435,7 @@ class ScheduleHistory_Tests {
         Assert.Equal("wait 2s", Schedules.StepText({ wait: 2000 }))
         Assert.Equal(" (exit code 0)", Schedules.ResultText({ action: "run.wait" }, 0))
         Assert.Equal("", Schedules.ResultText({ action: "x" }, 1))
-        Assert.Equal(" (done)", Schedules.ResultText({ action: "x" }, "done"))
+        Assert.Equal("", Schedules.ResultText({ action: "x" }, "private output"), "other results aren't kept")
     }
 
     static Test_ConfigTextShowsBooleans() {

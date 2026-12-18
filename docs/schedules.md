@@ -65,7 +65,7 @@ every schedule in the config, including disabled ones, ones for other PCs
 - the next ten timed runs (`cron` and `every`), and the events it runs on;
 - its last 25 runs: when, what triggered it, the result (*OK*, *Failed*,
   *Skipped*, *Cancelled*, or *Interrupted* when Hotkit stopped mid-run), how
-  long it took, and a log of each step and any error.
+  long it took, and a log of each step (with its arguments) and any error.
 
 The buttons act on the selected schedule:
 

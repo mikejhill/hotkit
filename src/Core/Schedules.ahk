@@ -862,10 +862,16 @@ class Schedules {
         on := !!on
         if (on = Schedules.IsPaused(spec))
             return
-        if (on)
+        if (on) {
             Schedules.paused[spec.name] := true
-        else
+        } else {
             Schedules.paused.Delete(spec.name)
+            ; Cron times that passed while paused aren't caught up.
+            if (spec.next.Length = spec.crons.Length) {
+                for i, expr in spec.crons
+                    spec.next[i] := expr.Next(A_Now)
+            }
+        }
         StatusLog.Info("schedule " spec.name ": " (on ? "paused" : "resumed"))
         Schedules.SaveState()
         Schedules._Changed()
@@ -948,12 +954,11 @@ class Schedules {
         return step.action (step.args.Length ? " " JSON.Stringify(step.args) : "")
     }
 
-    ; What a step returned, worth logging: run.wait's exit code, or text.
+    ; What a step returned, worth logging: run.wait's exit code. Other
+    ; results aren't kept, since they may hold private output.
     static ResultText(step, result) {
         if (step.action = "run.wait" && result is Integer)
             return " (exit code " result ")"
-        if (result is String && result != "")
-            return " (" (StrLen(result) > 200 ? SubStr(result, 1, 200) "…" : result) ")"
         return ""
     }
 
@@ -1114,6 +1119,10 @@ class Schedules {
         path := Schedules.StatePath
         if (path = "")
             return
+        ; One save at a time: a timer or key interrupting a save mustn't
+        ; interleave its own (same .tmp file, older snapshot written last).
+        wasCritical := A_IsCritical
+        Critical("On")
         known := Schedules._KnownNames()
         hist := Map()
         for name, list in Schedules.runs {
@@ -1143,6 +1152,8 @@ class Schedules {
             FileMove(path ".tmp", path, true)
         } catch as e {
             StatusLog.Warn("schedules: couldn't save history: " e.Message)
+        } finally {
+            Critical(wasCritical ? wasCritical : "Off")
         }
     }
 
