@@ -26,14 +26,20 @@ class ScheduleManager {
     ; ---------------- Text (pure)                   ------------------------------
 
     ; Every schedule for the list: running ones, then the others.
-    ; [{ name, spec, inactive }]: spec for a running schedule, inactive
-    ; ({ name, source, reason, raw }) otherwise.
+    ; [{ key, name, spec, inactive, runs }]: spec for a running schedule,
+    ; inactive ({ name, source, reason, raw }) otherwise. key tells rows apart
+    ; even when an inactive schedule shares a running one's name; runs is
+    ; false for such a row, whose history is the running one's.
     static Entries(specs, inactive) {
         out := []
-        for spec in specs
-            out.Push({ name: spec.name, spec: spec, inactive: "" })
-        for item in inactive
-            out.Push({ name: item.name, spec: "", inactive: item })
+        names := Map()
+        names.CaseSense := "Off"
+        for spec in specs {
+            out.Push({ key: "run:" spec.name, name: spec.name, spec: spec, inactive: "", runs: true })
+            names[spec.name] := true
+        }
+        for i, item in inactive
+            out.Push({ key: "off:" i ":" item.source, name: item.name, spec: "", inactive: item, runs: !names.Has(item.name) })
         return out
     }
 
@@ -132,6 +138,8 @@ class ScheduleManager {
         if (spec.steps.Length > 1)
             add("Continue on Error", ScheduleManager.YesNo(spec.continueOnError))
         add("By Hand", ScheduleManager.AllowText(spec.allow))
+        for problem in spec.problems
+            add("Problem", problem)
         lines.Push("")
         lines.Push("Steps")
         for i, step in spec.steps
@@ -251,7 +259,7 @@ class ScheduleManager {
         g.SetFont("s10", "Segoe UI")
         g.MarginX := 12
         g.MarginY := 12
-        g.Add("ListView", "vList xm ym w1016 h220 -Multi Grid", ["Name", "Status", "When", "Next Run", "Last Run"])
+        g.Add("ListView", "vList xm ym w1016 h220 -Multi Grid NoSortHdr", ["Name", "Status", "When", "Next Run", "Last Run"])
         g["List"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._Select(item) : 0)
         g.Add("Button", "vRun xm y+8 w110", "&Run Now").OnEvent("Click", (*) => ScheduleManager._Do("run"))
         g.Add("Button", "vPause x+8 yp w110", "&Pause").OnEvent("Click", (*) => ScheduleManager._Do("pause"))
@@ -263,7 +271,7 @@ class ScheduleManager {
         g.SetFont("s9", "Consolas")
         g.Add("Edit", "vDetails xm y+4 w500 h330 ReadOnly Multi -Wrap HScroll VScroll")
         g.SetFont("s10", "Segoe UI")
-        g.Add("ListView", "vRuns x524 yp w504 h140 -Multi Grid", ["Started", "Trigger", "Result", "Duration"])
+        g.Add("ListView", "vRuns x524 yp w504 h140 -Multi Grid NoSortHdr", ["Started", "Trigger", "Result", "Duration"])
         g["Runs"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._SelectRun(item) : 0)
         g.SetFont("s9", "Consolas")
         g.Add("Edit", "vRunLog x524 y+6 w504 h184 ReadOnly Multi -Wrap HScroll VScroll")
@@ -315,7 +323,7 @@ class ScheduleManager {
         row := 0
         for i, entry in ScheduleManager._entries {
             lv.Add("", ScheduleManager._RowText(entry, now)*)
-            if (entry.name = ScheduleManager._selected)
+            if (entry.key == ScheduleManager._selected)
                 row := i
         }
         loop 5
@@ -353,7 +361,7 @@ class ScheduleManager {
 
     static _Entry() {
         for entry in ScheduleManager._entries {
-            if (entry.name = ScheduleManager._selected)
+            if (entry.key == ScheduleManager._selected)
                 return entry
         }
         return ""
@@ -362,9 +370,9 @@ class ScheduleManager {
     static _Select(row) {
         if (row < 1 || row > ScheduleManager._entries.Length)
             return
-        name := ScheduleManager._entries[row].name
-        if (name != ScheduleManager._selected) {
-            ScheduleManager._selected := name
+        key := ScheduleManager._entries[row].key
+        if (key !== ScheduleManager._selected) {
+            ScheduleManager._selected := key
             ScheduleManager._shownRun := ""
         }
         ScheduleManager._ShowSelected()
@@ -380,9 +388,9 @@ class ScheduleManager {
         text := !IsObject(entry) ? "No schedules are configured. Add them under `"schedules`" in config.json."
             : spec = "" ? ScheduleManager.InactiveDetailsText(entry.inactive) : ScheduleManager.DetailsText(spec, now)
         ScheduleManager._SetText(g["Details"], text)
-        runs := IsObject(entry) ? Schedules.History(entry.name) : []
+        runs := IsObject(entry) && entry.runs ? Schedules.History(entry.name) : []
         ScheduleManager._FillRuns(runs, now)
-        g["Run"].Enabled := spec != "" && spec.allow.run && !spec.running
+        g["Run"].Enabled := spec != "" && spec.allow.run && !spec.running && !spec.problems.Length
         g["Pause"].Enabled := spec != "" && spec.allow.pause
         g["Pause"].Text := spec != "" && Schedules.IsPaused(spec) ? "Resu&me" : "&Pause"
         g["Cancel"].Enabled := spec != "" && spec.allow.cancel && Schedules.IsWaiting(spec)

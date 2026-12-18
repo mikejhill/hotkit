@@ -99,6 +99,41 @@ class ScheduleHistory_Tests {
         Assert.Equal(0, Schedules.paused.Count)
     }
 
+    static Test_PausedDoesNotQueueDelayedRuns() {
+        queued := []
+        Schedules.Delayer := (fn, ms) => queued.Push(fn)
+        ScheduleHistory_Tests.Add('{ "name": "d", "on": "unlock", "delay": "1m", "action": "test.one" }')
+        Schedules.SetPaused("d")
+        Schedules.Fire("unlock")
+        Assert.Equal(0, queued.Length, "nothing queued while paused")
+        Schedules.SetPaused("d", false)
+        Schedules.Fire("unlock")
+        Assert.Equal(1, queued.Length)
+        Schedules.SetPaused("d")
+        queued[1].Call()
+        Assert.Equal([], ScheduleHistory_Tests.Calls, "paused before the delay ended")
+    }
+
+    static Test_ByHandRunDuringAStepStillNeedsAllowRun() {
+        ; A key pressed while another schedule's step is running runs on a
+        ; new thread; it must not count as that schedule's step.
+        ScheduleHistory_Tests.Add('{ "name": "locked", "on": "lock", "action": "test.one", "allow": { "run": false } }')
+        ActionRegistry.Register("test.press", (*) => ScheduleHistory_Tests.Calls.Push(
+            Schedules_TryRun("locked")))
+        ScheduleHistory_Tests.Add('{ "name": "outer", "on": "unlock", "action": "test.press" }')
+        Schedules.Fire("unlock")
+        ActionRegistry.Unregister("test.press")
+        Assert.Equal(["refused"], ScheduleHistory_Tests.Calls)
+    }
+
+    static Test_UnknownActionShowsAsProblem() {
+        s := ScheduleHistory_Tests.Add('{ "name": "x", "on": "lock", "action": "no.such" }')
+        Schedules.Validate()
+        Assert.Equal(1, Schedules.specs.Length)
+        Assert.Equal("Problem", Schedules.StatusText(s))
+        Assert.Contains(ScheduleManager.DetailsText(s, "20261214153000"), "Problem:          Unknown action 'no.such'.")
+    }
+
     static Test_TogglePaused() {
         s := ScheduleHistory_Tests.Add('{ "name": "p", "every": "1h", "action": "test.one" }')
         Schedules.TogglePaused("p")
@@ -391,8 +426,12 @@ class ScheduleManager_Tests {
     static Test_EntriesListRunningThenInactive() {
         ScheduleHistory_Tests.Add('{ "name": "off", "on": "lock", "action": "test.one", "enabled": false }')
         ScheduleHistory_Tests.Add('{ "name": "on", "on": "lock", "action": "test.one" }')
+        ScheduleHistory_Tests.Add('{ "name": "on", "on": "lock", "action": "test.one", "machines": "OTHERPC" }', "schedules[3]")
         entries := ScheduleManager.Entries(Schedules.specs, Schedules.inactive)
-        Assert.Equal(["on", "off"], [entries[1].name, entries[2].name])
+        Assert.Equal(["on", "off", "on"], [entries[1].name, entries[2].name, entries[3].name])
+        Assert.NotEqual(entries[1].key, entries[3].key, "a same-named inactive row is told apart")
+        Assert.True(entries[2].runs)
+        Assert.False(entries[3].runs, "its history belongs to the running schedule")
         Assert.Equal("Disabled", ScheduleManager.InactiveStatus(entries[2].inactive))
         Assert.Equal("Other PC", ScheduleManager.InactiveStatus({ reason: "Not used on this PC" }))
         Assert.Equal("Problem", ScheduleManager.InactiveStatus({ reason: "Problem: x" }))
@@ -436,6 +475,16 @@ class ScheduleManager_Tests {
         Assert.True(Tray.ShowsSchedules(Config.FromText("{}"), 2))
         Assert.False(Tray.ShowsSchedules(Config.FromText("{}"), 0))
         Assert.False(Tray.ShowsSchedules(Config.FromText('{ "tray": { "schedules": false } }'), 2))
+    }
+}
+
+; RunNow from an action, as a key or the tray would call it: "ran" or "refused".
+Schedules_TryRun(name) {
+    try {
+        Schedules.RunNow(name)
+        return "ran"
+    } catch {
+        return "refused"
     }
 }
 

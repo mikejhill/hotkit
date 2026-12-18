@@ -52,11 +52,8 @@ class Schedules {
     ; Called with no arguments when a run starts, logs a step, or ends, and
     ; when a schedule is paused or resumed (the Schedules window refreshes).
     static OnChange := ""
-    ; Specs whose steps are running, innermost last: tells a schedule.run step
-    ; from a run by hand.
-    static _callers := []
     ; Test seams: Runner(spec, trigger) replaces running the steps;
-    ; Delayer(fn, ms) calls fn after a wait step (a one-shot timer, so a wait
+    ; Delayer(fn, ms) calls fn after a wait step or an event's delay (a one-shot timer, so a wait
     ; never holds up cron checks or other schedules).
     static Runner := ""
     static Delayer := (fn, ms) => SetTimer(fn, -ms)
@@ -89,7 +86,6 @@ class Schedules {
         Schedules.runs.CaseSense := "Off"
         Schedules.paused := Map()
         Schedules.paused.CaseSense := "Off"
-        Schedules._callers := []
         Schedules.problems := problems is Array ? problems : []
         Schedules._handlers := Map()
         Schedules._handlers.CaseSense := "Off"
@@ -138,6 +134,7 @@ class Schedules {
                 name: name != "" ? name : source,
                 source: source,
                 raw: raw,
+                problems: [],
                 allow: Schedules.ParseAllow(raw),
                 run: "",
                 everyText: "",
@@ -315,8 +312,10 @@ class Schedules {
         keep := []
         for spec in Schedules.specs {
             for step in spec.steps {
-                if (step.HasOwnProp("action") && !ActionRegistry.Has(step.action))
+                if (step.HasOwnProp("action") && !ActionRegistry.Has(step.action)) {
                     Schedules.problems.Push(spec.source " (" spec.name "): unknown action '" step.action "'.")
+                    spec.problems.Push("Unknown action '" step.action "'.")
+                }
             }
             chain := Schedules.RunLoop(spec)
             waits := Schedules._WaitingTarget(spec)
@@ -683,16 +682,15 @@ class Schedules {
     ; Throws the first step error from before the schedule's first wait, so
     ; a schedule that calls this one stops too (unless continueOnError).
     ; Run by hand (a key, the tray, the Schedules window), it needs
-    ; allow.run; as a step of another schedule, it doesn't. Either way it
-    ; runs while the schedule is paused.
-    static RunNow(name) {
+    ; allow.run. As a step of another schedule (caller, passed by RunSteps),
+    ; it doesn't. Either way it runs while the schedule is paused.
+    static RunNow(name, caller := "") {
         spec := Schedules._Find(name)
         if (spec = "")
             throw ValueError("No schedule named '" name "'.")
-        caller := Schedules._callers.Length ? Schedules._callers[Schedules._callers.Length] : ""
-        if (caller = "" && !spec.allow.run)
+        if (!IsObject(caller) && !spec.allow.run)
             throw Error("The " spec.name " schedule can't be run by hand.")
-        failed := Schedules.Run(spec, caller = "" ? "manual" : "schedule.run from " caller.name, false)
+        failed := Schedules.Run(spec, IsObject(caller) ? "schedule.run from " caller.name : "manual", false)
         if (IsInteger(failed) && failed > 0 && spec.HasOwnProp("lastError")) {
             ; Already reported by RunSteps: a calling schedule won't report
             ; it again, and a hotkey's report shows the original message.
@@ -762,12 +760,13 @@ class Schedules {
                 return failed
             }
             try {
-                Schedules._callers.Push(spec)
-                try {
+                ; schedule.run steps call RunNow directly, so it knows the
+                ; caller (a key pressed during a long step runs on another
+                ; thread and must still count as by hand).
+                if (step.action = "schedule.run" && step.args.Length = 1)
+                    result := Schedules.RunNow(step.args[1], spec)
+                else
                     result := ActionRegistry.Invoke(step.action, step.args)
-                } finally {
-                    Schedules._callers.Pop()
-                }
                 ; run.wait returns the program's exit code instead of throwing.
                 if (step.action = "run.wait" && IsInteger(result) && result != 0)
                     throw Error("the command exited with code " result ".")
@@ -816,8 +815,14 @@ class Schedules {
     }
 
     static _RunLater(spec, trigger, delayMs, *) {
+        ; A paused schedule doesn't queue a delayed run, which could fire
+        ; after it's resumed. Run checks again when the delay ends.
+        if (Schedules.IsPaused(spec)) {
+            StatusLog.Info("schedule " spec.name ": " trigger " skipped, paused")
+            return
+        }
         if (delayMs > 0)
-            SetTimer((*) => Schedules.Run(spec, trigger), -delayMs)
+            Schedules.Delayer.Call((*) => Schedules.Run(spec, trigger), delayMs)
         else
             Schedules.Run(spec, trigger)
     }
@@ -874,10 +879,12 @@ class Schedules {
         return spec
     }
 
-    ; "Ready", "Running", "Waiting", or "Paused" ("Waiting, Paused" while a
-    ; paused schedule's run by hand is still going).
+    ; "Ready", "Running", "Waiting", "Paused", or "Problem" ("Waiting, Paused"
+    ; while a paused schedule's run by hand is still going).
     static StatusText(spec) {
         busy := !spec.running ? "" : Schedules._pending.Has(spec) ? "Waiting" : "Running"
+        if (busy = "" && spec.problems.Length)
+            return "Problem"
         if Schedules.IsPaused(spec)
             return busy = "" ? "Paused" : busy ", Paused"
         return busy = "" ? "Ready" : busy

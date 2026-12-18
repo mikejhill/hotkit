@@ -59,7 +59,8 @@ Tray › *Schedules* (or the `schedules.show` action) opens a window that lists
 every schedule in the config, including disabled ones, ones for other PCs
 (`machines`), and ones with problems. For each schedule it shows:
 
-- its status: *Ready*, *Running*, *Waiting* (at a `wait` step), or *Paused*;
+- its status: *Ready*, *Running*, *Waiting* (at a `wait` step), *Paused*, or
+  *Problem* (such as an unknown action; *Run Now* is off until it is fixed);
 - its triggers, steps, options, what it allows by hand, and its full config;
 - the next ten timed runs (`cron` and `every`), and the events it runs on;
 - its last 25 runs: when, what triggered it, the result (*OK*, *Failed*,
