@@ -1178,10 +1178,27 @@ class Schedules {
         path := Schedules.StatePath
         if (path = "" || !FileExist(path))
             return
+        ; A file another program holds for a moment (sync, antivirus) is
+        ; retried; if it still can't be read, nothing is saved this run, so
+        ; the good file isn't replaced with empty history.
+        text := ""
+        loop 3 {
+            try {
+                text := FileRead(path, "UTF-8")
+                break
+            } catch as e {
+                if (A_Index = 3) {
+                    StatusLog.Warn("schedules: couldn't read " path " (" e.Message "); history and pauses won't be saved until Hotkit reloads")
+                    Schedules.StatePath := ""
+                    return
+                }
+                Sleep(200)
+            }
+        }
         try {
-            data := JSON.Parse(FileRead(path, "UTF-8"))
+            data := JSON.Parse(text)
         } catch as e {
-            StatusLog.Warn("schedules: couldn't read " path ": " e.Message)
+            StatusLog.Warn("schedules: " path " isn't valid JSON (" e.Message "); starting a new history")
             return
         }
         if !(data is Map)
