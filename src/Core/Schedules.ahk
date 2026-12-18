@@ -1203,14 +1203,18 @@ class Schedules {
                 Sleep(200)
             }
         }
+        ; A file that isn't Hotkit's schedule state is left alone: nothing
+        ; is saved this run.
         try {
             data := JSON.Parse(text)
-        } catch as e {
-            StatusLog.Warn("schedules: " path " isn't valid JSON (" e.Message "); starting a new history")
+        } catch {
+            data := ""
+        }
+        if !(data is Map && data.Has("paused") && data.Has("history")) {
+            StatusLog.Warn("schedules: " path " isn't Hotkit's schedule history; it is left alone and history won't be saved until it's moved")
+            Schedules.StatePath := ""
             return
         }
-        if !(data is Map)
-            return
         known := Schedules._KnownNames()
         paused := MapGet(data, "paused", [])
         if (paused is Array) {
@@ -1249,10 +1253,13 @@ class Schedules {
     }
 
     static _InactiveAllowsPause(name) {
+        ; Any of them (several can share a name, each for its own PCs).
         for item in Schedules.inactive {
             if (item.name = name && item.raw is Map) {
-                try return Schedules.ParseAllow(item.raw).pause
-                return false
+                try {
+                    if Schedules.ParseAllow(item.raw).pause
+                        return true
+                }
             }
         }
         return false

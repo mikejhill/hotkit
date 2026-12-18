@@ -414,6 +414,22 @@ class ScheduleHistory_Tests {
         }
     }
 
+    static Test_ForeignFileIsLeftAlone() {
+        path := A_Temp "\hotkit-schedules-state-" A_TickCount ".json"
+        try {
+            FileAppend('{"something": "else"}', path, "UTF-8")
+            Schedules.StatePath := path
+            ScheduleHistory_Tests.Add('{ "name": "a", "on": "lock", "action": "test.one" }')
+            Schedules.LoadState()
+            Assert.Equal("", Schedules.StatePath, "saving turned off")
+            Schedules.Fire("lock")
+            Assert.Contains(FileRead(path, "UTF-8"), '"something"')
+        } finally {
+            Schedules.StatePath := ""
+            try FileDelete(path)
+        }
+    }
+
     static Test_RecordFromChecksFields() {
         Assert.Equal("", Schedules.RecordFrom("x"))
         Assert.Equal("", Schedules.RecordFrom(Map("start", "2026")))
