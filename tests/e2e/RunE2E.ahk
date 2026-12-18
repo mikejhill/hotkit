@@ -169,7 +169,7 @@ class E2E_Tests {
         E2E_Tests.Press(">^>!F16")
         Assert.True(WinWait(win, , 10), "overlay did not open")
         total := ListViewGetContent("Count", "SysListView321", win)
-        Assert.Equal(22, Integer(total), "one row per binding on the active layer or every layer")
+        Assert.Equal(23, Integer(total), "one row per binding on the active layer or every layer")
         ControlSetText("gesture", "Edit1", win)
         Sleep(300)
         Assert.Equal(1, Integer(ListViewGetContent("Count", "SysListView321", win)), "filter narrows rows")
@@ -497,6 +497,31 @@ class E2E_Tests {
         for hwnd in WinGetList()
             out .= names.Has(hwnd) ? names[hwnd] : ""
         return out
+    }
+
+    ; The Schedules window lists schedules, runs one by hand and shows the run,
+    ; and turns Run Now off for a schedule with "allow": { "run": false }.
+    static Test_05g_SchedulesWindow() {
+        win := "Hotkit Schedules ahk_pid " E2E_Tests.AppPid()
+        DetectHiddenWindows(false)
+        E2E_Tests.Press(">^>!F2")
+        Assert.True(WinWait(win, , 10), "schedules window did not open")
+        Assert.Equal(2, Integer(ListViewGetContent("Count", "SysListView321", win)), "one row per schedule")
+        Assert.Contains(ListViewGetContent("", "SysListView321", win), "e2eLocked")
+        Assert.True(ControlGetEnabled("Button1", win), "Run Now works for the first schedule")
+        ControlClick("Button1", win)
+        E2E_Tests.WaitFor("scheduled")
+        Sleep(500)
+        runs := ListViewGetContent("", "SysListView322", win)
+        Assert.Contains(runs, "manual")
+        Assert.Contains(runs, "OK")
+        ControlFocus("SysListView321", win)
+        ControlSend("{Down}", "SysListView321", win)
+        Sleep(500)
+        Assert.False(ControlGetEnabled("Button1", win), "Run Now is off for allow.run false")
+        Assert.Equal(0, E2E_Tests.Count("locked"))
+        WinClose(win)
+        Assert.True(WinWaitClose(win, , 10), "schedules window did not close")
     }
 
     static Test_06_ConfigReload() {

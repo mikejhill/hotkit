@@ -38,7 +38,11 @@ pass `args` as a JSON array in the order listed under **Arguments**
 | `layer.next` |  | Switch to the next layer |
 | `layer.previous` |  | Switch to the previous layer |
 | `osd.toggle` |  | Show or hide the keyboard shortcut overlay |
+| `schedule.cancel` | name | Cancel a schedule's run that is waiting at a wait step |
+| `schedule.pause` | name | Pause a schedule: its cron, every, and on triggers are skipped until it's resumed |
+| `schedule.resume` | name | Resume a paused schedule |
 | `schedule.run` | name | Run a schedule's action now |
+| `schedules.show` |  | Open the Schedules window |
 
 ## desktop
 

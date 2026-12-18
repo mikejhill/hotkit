@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Schedules window (tray › *Schedules*, or the `schedules.show` action): lists every schedule, including disabled ones, ones for other PCs, and ones with problems, with its status, triggers, steps, full config, next ten timed runs, and its last 25 runs with their results and step logs. *Run Now*, *Pause*/*Resume*, and *Cancel Wait* act on the selected schedule.
+- Schedule field `allow`: `{ "run": false, "pause": false, "cancel": false }` turns off running, pausing, or cancelling a schedule by hand. Each defaults to `true`.
+- `schedule.pause`, `schedule.resume`, and `schedule.cancel` actions. A paused schedule skips its `cron`, `every`, and `on` triggers until resumed, across reloads.
+- `tray.schedules`: `false` hides the tray's *Schedules* item.
+
 ## [2.6.1] - 2026-12-07
 
 ### Fixed

@@ -265,6 +265,9 @@ class Tray {
         }
     }
 
+    ; The Schedules item: when there are schedules, unless tray.schedules is false.
+    static ShowsSchedules(cfg, count) => count > 0 && !!cfg.Get("tray.schedules", true)
+
     static LayerMenu := ""
     static _layerItems := Map()
 
@@ -297,6 +300,8 @@ class Tray {
         }
         if (count)
             root.Add("&Actions", actions)
+        if Tray.ShowsSchedules(cfg, Schedules.specs.Length + Schedules.inactive.Length)
+            root.Add("Sche&dules", ActionRegistry.Callback("schedules.show"))
         root.Add()
         root.Add("Open &Config Folder", ActionRegistry.Callback("app.openConfigFolder"))
         root.Add("&Edit Config", ActionRegistry.Callback("app.editConfig"))
