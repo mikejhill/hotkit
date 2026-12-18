@@ -755,7 +755,11 @@ class Schedules {
         while (i <= spec.steps.Length) {
             step := spec.steps[i]
             if step.HasOwnProp("wait") {
-                fn := Schedules._Resume.Bind(Schedules, spec, i + 1)
+                ; A token per wait: a cancelled wait's timer can't resume a
+                ; later run of the same schedule.
+                token := {}
+                spec.waitToken := token
+                fn := Schedules._Resume.Bind(Schedules, spec, i + 1, token)
                 Schedules._pending[spec] := fn
                 Schedules._Log(spec, "Waiting " Schedules.DurationText(step.wait) ".", "waiting")
                 ; Saved here too, so a reload during the wait keeps the steps so far.
@@ -804,9 +808,11 @@ class Schedules {
         return failed
     }
 
-    static _Resume(spec, start, *) {
+    static _Resume(spec, start, token := "", *) {
         if !Schedules._pending.Has(spec)
             return ; cancelled by Stop or Reset
+        if (IsObject(token) && (!spec.HasOwnProp("waitToken") || spec.waitToken != token))
+            return ; a cancelled wait; the pending one belongs to a later run
         Schedules._pending.Delete(spec)
         try {
             Schedules.RunSteps(spec, start)
@@ -1137,11 +1143,14 @@ class Schedules {
         if !(data is Map)
             return
         known := Schedules._KnownNames()
+        dropped := false
         paused := MapGet(data, "paused", [])
         if (paused is Array) {
             for name in paused {
-                if IsObject(name) || !known.Has(name)
+                if IsObject(name) || !known.Has(name) {
+                    dropped := true
                     continue
+                }
                 ; A schedule that is disabled or for another PC for now keeps
                 ; its pause, so it doesn't run on its own when it comes back.
                 spec := Schedules._Find(name)
@@ -1150,11 +1159,11 @@ class Schedules {
             }
         }
         hist := MapGet(data, "history", "")
-        if !(hist is Map)
-            return
-        for name, list in hist {
-            if (!known.Has(name) || !(list is Array))
+        for name, list in (hist is Map ? hist : Map()) {
+            if (!known.Has(name) || !(list is Array)) {
+                dropped := true
                 continue
+            }
             records := []
             for item in list {
                 rec := Schedules.RecordFrom(item)
@@ -1165,6 +1174,10 @@ class Schedules {
                 records.RemoveAt(1)
             Schedules.runs[name] := records
         }
+        ; Forget removed schedules on disk too, so a new one with the same
+        ; name starts fresh.
+        if (dropped)
+            Schedules.SaveState()
     }
 
     static _InactiveAllowsPause(name) {

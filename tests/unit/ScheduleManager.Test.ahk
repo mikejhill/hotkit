@@ -209,6 +209,20 @@ class ScheduleHistory_Tests {
         Assert.Equal(["one"], ScheduleHistory_Tests.Calls, "the rest doesn't run")
     }
 
+    static Test_CancelledWaitDoesNotResumeALaterRun() {
+        pending := []
+        Schedules.Delayer := (fn, ms) => pending.Push(fn)
+        ScheduleHistory_Tests.Add('{ "name": "w", "on": "lock", "actions": [{ "wait": "2m" }, "test.one"] }')
+        Schedules.Fire("lock")
+        Schedules.Cancel("w")
+        Schedules.Fire("lock")
+        pending[1].Call()
+        Assert.Equal([], ScheduleHistory_Tests.Calls, "the old wait's timer does nothing")
+        Assert.Equal("waiting", ScheduleHistory_Tests.Last("w").result)
+        pending[2].Call()
+        Assert.Equal(["one"], ScheduleHistory_Tests.Calls)
+    }
+
     static Test_CancelNeedsAllowCancel() {
         Schedules.Delayer := (fn, ms) => 0
         s := ScheduleHistory_Tests.Add('{ "name": "w", "on": "lock", "actions": [{ "wait": "1m" }, "test.one"], "allow": { "cancel": false } }')
@@ -340,6 +354,7 @@ class ScheduleHistory_Tests {
             Assert.Contains(restored, "Waiting 1m.")
             Assert.Contains(restored, "Hotkit stopped")
             Assert.False(Schedules.runs.Has("gone"))
+            Assert.False(InStr(FileRead(path, "UTF-8"), '"gone"'), "dropped on disk too")
         } finally {
             Schedules.StatePath := ""
             try FileDelete(path)
