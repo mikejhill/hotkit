@@ -509,7 +509,11 @@ class E2E_Tests {
         Assert.Equal(2, Integer(ListViewGetContent("Count", "SysListView321", win)), "one row per schedule")
         Assert.Contains(ListViewGetContent("", "SysListView321", win), "e2eLocked")
         Assert.True(ControlGetEnabled("Button1", win), "Run Now works for the first schedule")
-        ControlClick("Button1", win)
+        ; A click on a window that isn't active yet can be lost; BM_CLICK
+        ; after activating it is reliable.
+        WinActivate(win)
+        WinWaitActive(win, , 5)
+        PostMessage(0xF5, 0, 0, "Button1", win) ; BM_CLICK
         E2E_Tests.WaitFor("scheduled")
         Sleep(500)
         runs := ListViewGetContent("", "SysListView322", win)
