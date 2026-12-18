@@ -179,7 +179,7 @@ class ScheduleManager {
         add("Status", item.reason = "Not used on this PC" ? "Not used on this PC (see 'machines')" : item.reason)
         lines.Push("")
         lines.Push("Configuration")
-        lines.Push(item.raw is Map ? Schedules.ConfigText(item.raw, "`r`n") : String(IsObject(item.raw) ? "" : item.raw))
+        lines.Push(item.raw is Map ? Schedules.ConfigText(item.raw, "`r`n") : IsObject(item.raw) ? "" : JSON.Stringify(item.raw))
         return ScheduleManager._Lines(lines)
     }
 

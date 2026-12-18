@@ -117,7 +117,7 @@ class Schedules {
     static Add(raw, source := "plugin") {
         if !(raw is Map) {
             Schedules.problems.Push(source ": schedule must be an object.")
-            return ""
+            return Schedules._Inactive(raw, source, "", "Problem: schedule must be an object.")
         }
         label := source
         name := ""
@@ -620,12 +620,19 @@ class Schedules {
                 }
                 spec.next[i] := expr.Next(now)
             }
+            if Schedules.IsPaused(spec) {
+                ; Times that come while paused are dropped here, so a schedule
+                ; resumed by an earlier run in this tick doesn't run them.
+                if (due || missedAt != "")
+                    StatusLog.Info("schedule " spec.name ": cron skipped, paused")
+                continue
+            }
             if (due)
                 queue.Push({ spec: spec, at: minute "00", trigger: "cron" })
             else if (missedAt != "") {
                 if (spec.catchUp)
                     queue.Push({ spec: spec, at: missedAt, trigger: "cron (catch-up for " missedAt ")" })
-                else if !Schedules.IsPaused(spec) {
+                else {
                     StatusLog.Info("schedule " spec.name ": skipped " missedAt ", missed while the PC was asleep or busy")
                     Schedules._Skip(spec, "cron", "Missed " FormatTime(missedAt, "yyyy-MM-dd HH:mm")
                         " while the PC was asleep or busy.")
@@ -784,12 +791,12 @@ class Schedules {
                 ; run.wait returns the program's exit code instead of throwing.
                 if (step.action = "run.wait" && IsInteger(result) && result != 0)
                     throw Error("the command exited with code " result ".")
-                Schedules._Log(spec, "OK: " Schedules.StepText(step) Schedules.ResultText(step, result), "running")
+                Schedules._Log(spec, "OK: " step.action Schedules.ResultText(step, result), "running")
             } catch as e {
                 failed++
                 if IsObject(spec.run)
                     spec.run.failures++
-                Schedules._Log(spec, "Failed: " Schedules.StepText(step) ": " e.Message)
+                Schedules._Log(spec, "Failed: " step.action ": " e.Message)
                 if (failed = 1)
                     spec.lastError := e
                 if !e.HasOwnProp("scheduleReported") {

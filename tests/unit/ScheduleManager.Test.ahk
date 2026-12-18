@@ -317,6 +317,34 @@ class ScheduleHistory_Tests {
         Assert.Equal("ok", ScheduleHistory_Tests.Last("r").result)
     }
 
+    static Test_HistoryLeavesOutArguments() {
+        ScheduleHistory_Tests.Add('{ "name": "a", "on": "lock", "action": "test.one", "args": ["secret text"] }')
+        Schedules.Fire("lock")
+        text := ScheduleManager._Lines(ScheduleHistory_Tests.Last("a").log)
+        Assert.Contains(text, "OK: test.one")
+        Assert.False(InStr(text, "secret"), "arguments aren't logged")
+    }
+
+    static Test_PausedCronTimeIsDroppedInTheTick() {
+        ActionRegistry.Register("test.resume", (*) => Schedules.SetPaused("b", false))
+        a := ScheduleHistory_Tests.Add('{ "name": "a", "cron": "0 7 * * *", "action": "test.resume" }')
+        b := ScheduleHistory_Tests.Add('{ "name": "b", "cron": "0 7 * * *", "action": "test.one" }')
+        for spec in [a, b]
+            spec.next := [spec.crons[1].Next("20261127065900")]
+        Schedules.SetPaused("b")
+        Schedules.Tick("20261127070000")
+        ActionRegistry.Unregister("test.resume")
+        Assert.False(Schedules.IsPaused(b), "resumed by a")
+        Assert.Equal([], ScheduleHistory_Tests.Calls, "b's 07:00 came while it was paused")
+    }
+
+    static Test_NonObjectEntryIsListed() {
+        Schedules.Add("invalid", "schedules[1]")
+        Assert.Equal(1, Schedules.inactive.Length)
+        Assert.Equal("schedules[1]", Schedules.inactive[1].name)
+        Assert.Contains(ScheduleManager.InactiveDetailsText(Schedules.inactive[1]), '"invalid"')
+    }
+
     static Test_InactiveSchedulesAreListed() {
         ScheduleHistory_Tests.Add('{ "name": "off", "on": "lock", "action": "test.one", "enabled": false }')
         ScheduleHistory_Tests.Add('{ "name": "elsewhere", "on": "lock", "action": "test.one", "machines": ["OTHERPC"] }')
