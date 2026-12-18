@@ -227,6 +227,46 @@ class ScheduleHistory_Tests {
         Assert.Contains(ScheduleManager._Lines(rec.log), "Hotkit reloaded or exited")
     }
 
+    static Test_HistoryKeepsARunningRecord() {
+        Schedules.HistoryLimit := 3
+        Schedules.Delayer := (fn, ms) => 0
+        s := ScheduleHistory_Tests.Add('{ "name": "w", "on": ["lock", "unlock", "idle"], "actions": [{ "wait": "1m" }, "test.one"] }')
+        Schedules.Fire("lock")
+        rec := s.run
+        for trigger in ["unlock", "lock", "unlock", "lock"]
+            Schedules.Fire(trigger)
+        list := Schedules.History("w")
+        Assert.Equal(3, list.Length)
+        Assert.True(list[1] = rec, "the waiting run stays")
+    }
+
+    static Test_DescriptionMustBeAString() {
+        ScheduleHistory_Tests.Add('{ "name": "d", "on": "lock", "action": "test.one", "description": ["x"] }')
+        Assert.Equal(0, Schedules.specs.Length)
+        Assert.Contains(Schedules.problems[1], "'description' must be a string")
+    }
+
+    static Test_PauseKeptWhileInactive() {
+        path := A_Temp "\hotkit-schedules-state-" A_TickCount ".json"
+        try {
+            Schedules.StatePath := path
+            ScheduleHistory_Tests.Add('{ "name": "p", "on": "lock", "action": "test.one" }')
+            Schedules.SetPaused("p")
+            ; Disabled for a while: the pause is kept through a load and save.
+            Schedules.Reset([])
+            ScheduleHistory_Tests.Add('{ "name": "p", "on": "lock", "action": "test.one", "enabled": false }')
+            Schedules.LoadState()
+            Schedules.SaveState()
+            Schedules.Reset([])
+            s := ScheduleHistory_Tests.Add('{ "name": "p", "on": "lock", "action": "test.one" }')
+            Schedules.LoadState()
+            Assert.True(Schedules.IsPaused(s))
+        } finally {
+            Schedules.StatePath := ""
+            try FileDelete(path)
+        }
+    }
+
     static Test_HistoryKeepsTheNewestRuns() {
         Schedules.HistoryLimit := 3
         ScheduleHistory_Tests.Add('{ "name": "n", "on": "lock", "action": "test.one" }')
@@ -324,6 +364,8 @@ class ScheduleHistory_Tests {
     static Test_RecordFromChecksFields() {
         Assert.Equal("", Schedules.RecordFrom("x"))
         Assert.Equal("", Schedules.RecordFrom(Map("start", "2026")))
+        Assert.Equal("", Schedules.RecordFrom(Map("start", "20261340000000")), "not a real date")
+        Assert.Equal("", Schedules.RecordFrom(Map("start", "20261214070000", "end", "20261299000000")).end)
         rec := Schedules.RecordFrom(Map("start", "20261214070000", "end", "nope", "result", "ok", "count", -1,
             "failures", 2, "log", ["a", Map()]))
         Assert.Equal("", rec.end)

@@ -129,6 +129,8 @@ class Schedules {
                 return Schedules._Inactive(raw, source, name, "Disabled")
             if (raw.Has("machines") && !Schedules.MachineMatches(raw["machines"], Schedules.Machine))
                 return Schedules._Inactive(raw, source, name, "Not used on this PC")
+            if (raw.Has("description") && !(raw["description"] is String))
+                throw ValueError("'description' must be a string.")
             steps := Schedules.ParseSteps(raw)
             spec := {
                 name: name != "" ? name : source,
@@ -1064,8 +1066,14 @@ class Schedules {
             Schedules.runs[name] := []
         list := Schedules.runs[name]
         list.Push(rec)
-        while (list.Length > Schedules.HistoryLimit)
-            list.RemoveAt(1)
+        ; Drop the oldest records, but never one still running or waiting.
+        i := 1
+        while (list.Length > Schedules.HistoryLimit && i <= list.Length) {
+            if (list[i].result = "running" || list[i].result = "waiting")
+                i++
+            else
+                list.RemoveAt(i)
+        }
     }
 
     static _Changed() {
@@ -1097,8 +1105,10 @@ class Schedules {
                 hist[name] := list
         }
         paused := []
-        for name in Schedules.paused
-            paused.Push(name)
+        for name in Schedules.paused {
+            if known.Has(name)
+                paused.Push(name)
+        }
         try {
             SplitPath(path, , &dir)
             if (dir != "" && !DirExist(dir))
@@ -1126,15 +1136,19 @@ class Schedules {
         }
         if !(data is Map)
             return
+        known := Schedules._KnownNames()
         paused := MapGet(data, "paused", [])
         if (paused is Array) {
             for name in paused {
+                if IsObject(name) || !known.Has(name)
+                    continue
+                ; A schedule that is disabled or for another PC for now keeps
+                ; its pause, so it doesn't run on its own when it comes back.
                 spec := Schedules._Find(name)
-                if (spec != "" && spec.allow.pause)
-                    Schedules.paused[spec.name] := true
+                if (spec != "" ? spec.allow.pause : Schedules._InactiveAllowsPause(name))
+                    Schedules.paused[spec != "" ? spec.name : name] := true
             }
         }
-        known := Schedules._KnownNames()
         hist := MapGet(data, "history", "")
         if !(hist is Map)
             return
@@ -1153,6 +1167,16 @@ class Schedules {
         }
     }
 
+    static _InactiveAllowsPause(name) {
+        for item in Schedules.inactive {
+            if (item.name = name && item.raw is Map) {
+                try return Schedules.ParseAllow(item.raw).pause
+                return false
+            }
+        }
+        return false
+    }
+
     ; A saved run record (a Map), checked; "" when unusable.
     static RecordFrom(item) {
         if !(item is Map)
@@ -1160,9 +1184,9 @@ class Schedules {
         rec := { trigger: Schedules._Text(item, "trigger"), start: Schedules._Text(item, "start"),
             end: Schedules._Text(item, "end"), result: Schedules._Text(item, "result"),
             reason: Schedules._Text(item, "reason"), count: 1, failures: 0, log: [] }
-        if !RegExMatch(rec.start, "^\d{14}$")
+        if !(RegExMatch(rec.start, "^\d{14}$") && IsTime(rec.start))
             return ""
-        if !RegExMatch(rec.end, "^(\d{14})?$")
+        if !(rec.end = "" || RegExMatch(rec.end, "^\d{14}$") && IsTime(rec.end))
             rec.end := ""
         for key in ["count", "failures"] {
             value := MapGet(item, key, "")
