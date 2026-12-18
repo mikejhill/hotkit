@@ -280,7 +280,8 @@ class App {
             Bindings.problems.Push("Couldn't watch for settings.suspendWhenActive windows: " e.Message)
         }
         ; Never the config itself (a config named schedules.json beside the log).
-        Schedules.StatePath := Paths.SchedulesFile() = App.ConfigPath ? "" : Paths.SchedulesFile()
+        statePath := Paths.SchedulesFile()
+        Schedules.StatePath := (statePath = App.ConfigPath || statePath ".tmp" = App.ConfigPath) ? "" : statePath
         Schedules.LoadState()
         Schedules.OnChange := () => ScheduleManager.OnSchedulesChanged()
         ; Before Tray.Build, so a problem here gets the tray's problems item.

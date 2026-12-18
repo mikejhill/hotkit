@@ -905,12 +905,20 @@ class Schedules {
             throw Error("The " spec.name " schedule's runs can't be cancelled.")
         if !Schedules._pending.Has(spec)
             throw Error("The " spec.name " schedule isn't waiting, so there is nothing to cancel.")
-        try SetTimer(Schedules._pending[spec], 0)
-        Schedules._pending.Delete(spec)
-        spec.running := false
-        StatusLog.Info("schedule " spec.name ": cancelled")
-        Schedules._Log(spec, "Cancelled by hand.")
-        Schedules._EndRun(spec, "cancelled")
+        ; Uninterrupted: a trigger landing mid-cancel mustn't start a run
+        ; whose record this then ends.
+        wasCritical := A_IsCritical
+        Critical("On")
+        try {
+            try SetTimer(Schedules._pending[spec], 0)
+            Schedules._pending.Delete(spec)
+            StatusLog.Info("schedule " spec.name ": cancelled")
+            Schedules._Log(spec, "Cancelled by hand.")
+            Schedules._EndRun(spec, "cancelled")
+            spec.running := false
+        } finally {
+            Critical(wasCritical ? wasCritical : "Off")
+        }
     }
 
     static _Need(name) {

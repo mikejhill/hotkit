@@ -22,6 +22,7 @@ class ScheduleManager {
     static _messageUntil := 0
     static _timerFn := (*) => ScheduleManager.Refresh()
     static _pendingFn := (*) => ScheduleManager.Refresh()
+    static _keepFn := (*) => ScheduleManager._KeepSelection()
 
     ; ---------------- Text (pure)                   ------------------------------
 
@@ -261,7 +262,8 @@ class ScheduleManager {
         g.MarginX := 12
         g.MarginY := 12
         g.Add("ListView", "vList xm ym w1016 h220 -Multi Grid NoSortHdr", ["Name", "Status", "When", "Next Run", "Last Run"])
-        g["List"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._Select(item) : 0)
+        g["List"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._Select(item)
+            : SetTimer(ScheduleManager._keepFn, -1))
         g.Add("Button", "vRun xm y+8 w110", "&Run Now").OnEvent("Click", (*) => ScheduleManager._Do("run"))
         g.Add("Button", "vPause x+8 yp w110", "&Pause").OnEvent("Click", (*) => ScheduleManager._Do("pause"))
         g.Add("Button", "vCancel x+8 yp w110", "&Cancel Wait").OnEvent("Click", (*) => ScheduleManager._Do("cancel"))
@@ -358,6 +360,18 @@ class ScheduleManager {
         for i, entry in ScheduleManager._entries
             lv.Modify(i, "", ScheduleManager._RowText(entry, now)*)
         ScheduleManager._SetStatus()
+    }
+
+    ; A click on empty space clears the list's selection; select the
+    ; schedule the buttons act on again, so what's shown is what they do.
+    static _KeepSelection() {
+        lv := ScheduleManager.Gui["List"]
+        if lv.GetNext()
+            return
+        for i, entry in ScheduleManager._entries {
+            if (entry.key == ScheduleManager._selected)
+                return lv.Modify(i, "Select Focus Vis")
+        }
     }
 
     static _Entry() {
