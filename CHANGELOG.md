@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-18
+
 ### Added
 - Schedules window (tray › *Schedules*, or the `schedules.show` action): lists every schedule, including disabled ones, ones for other PCs, and ones with problems, with its status, triggers, steps, full config, next ten timed runs, and its last 25 runs with their results and step logs. *Run Now*, *Pause*/*Resume*, and *Cancel Wait* act on the selected schedule.
 - Schedule field `allow`: `{ "run": false, "pause": false, "cancel": false }` turns off running, pausing, or cancelling a schedule by hand. Each defaults to `true`.
