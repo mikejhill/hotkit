@@ -185,6 +185,11 @@ class ScheduleHistory_Tests {
         Assert.Equal(2, list.Length, "repeated skips share one record")
         Assert.Equal("skipped", list[2].result)
         Assert.Equal(2, list[2].count)
+        Schedules.Fire("unlock")
+        Assert.Equal(2, list.Length, "unlock isn't one of its triggers")
+        Schedules.RunNow("w")
+        Assert.Equal(3, list.Length, "a different trigger gets its own record")
+        Assert.Equal("manual", list[3].trigger)
         pending[1].Call()
         Assert.Equal("ok", list[1].result)
         Assert.Contains(ScheduleManager._Lines(list[1].log), "Waiting 2m.")
@@ -291,7 +296,9 @@ class ScheduleHistory_Tests {
             Assert.True(Schedules.paused.Has("a"))
             Assert.Equal("ok", ScheduleHistory_Tests.Last("a").result)
             Assert.Equal("interrupted", ScheduleHistory_Tests.Last("w").result)
-            Assert.Contains(ScheduleManager._Lines(ScheduleHistory_Tests.Last("w").log), "Hotkit stopped")
+            restored := ScheduleManager._Lines(ScheduleHistory_Tests.Last("w").log)
+            Assert.Contains(restored, "Waiting 1m.")
+            Assert.Contains(restored, "Hotkit stopped")
             Assert.False(Schedules.runs.Has("gone"))
         } finally {
             Schedules.StatePath := ""

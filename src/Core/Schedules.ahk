@@ -756,6 +756,8 @@ class Schedules {
                 fn := Schedules._Resume.Bind(Schedules, spec, i + 1)
                 Schedules._pending[spec] := fn
                 Schedules._Log(spec, "Waiting " Schedules.DurationText(step.wait) ".", "waiting")
+                ; Saved here too, so a reload during the wait keeps the steps so far.
+                Schedules.SaveState()
                 Schedules.Delayer.Call(fn, step.wait)
                 return failed
             }
@@ -1040,12 +1042,13 @@ class Schedules {
         Schedules._Changed()
     }
 
-    ; Records a trigger that didn't run. Repeats of the same reason in a row
-    ; share one record with a count, so a busy schedule doesn't flood the history.
+    ; Records a trigger that didn't run. Repeats of the same trigger and
+    ; reason in a row share one record with a count, so a busy schedule
+    ; doesn't flood the history.
     static _Skip(spec, trigger, why) {
         list := Schedules.History(spec.name)
         last := list.Length ? list[list.Length] : ""
-        if (IsObject(last) && last.result = "skipped" && last.reason = why) {
+        if (IsObject(last) && last.result = "skipped" && last.reason = why && last.trigger = trigger) {
             last.count++
             last.end := A_Now
         } else {
