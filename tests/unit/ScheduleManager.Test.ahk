@@ -353,8 +353,9 @@ class ScheduleHistory_Tests {
             restored := ScheduleManager._Lines(ScheduleHistory_Tests.Last("w").log)
             Assert.Contains(restored, "Waiting 1m.")
             Assert.Contains(restored, "Hotkit stopped")
-            Assert.False(Schedules.runs.Has("gone"))
-            Assert.False(InStr(FileRead(path, "UTF-8"), '"gone"'), "dropped on disk too")
+            Assert.False(Schedules.runs.Has("gone"), "not shown")
+            Schedules.SaveState()
+            Assert.True(InStr(FileRead(path, "UTF-8"), '"gone"'), "kept on disk for when it comes back")
         } finally {
             Schedules.StatePath := ""
             try FileDelete(path)

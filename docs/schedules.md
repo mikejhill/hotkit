@@ -89,7 +89,8 @@ schedule still runs when another schedule calls it.
 History and paused schedules are kept per PC in
 `%LOCALAPPDATA%\hotkit\schedules.json`, by schedule name, so give schedules
 a `name` to keep their history when you reorder the list. History of a
-schedule removed from the config is dropped. `every` runs count from when
+schedule removed from the config stays in the file and comes back if a
+schedule of that name returns. `every` runs count from when
 Hotkit started, so a reload starts their upcoming times over.
 
 ## Several Actions

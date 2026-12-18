@@ -49,6 +49,10 @@ class Schedules {
     ; Machine-local file for history and paused schedules; "" keeps them in
     ; memory only (tests, --check).
     static StatePath := ""
+    ; Saved state for names this config doesn't have (removed, renamed, or
+    ; from another config file): written back untouched, never lost.
+    static _otherPaused := []
+    static _otherRuns := Map()
     ; Called with no arguments when a run starts, logs a step, or ends, and
     ; when a schedule is paused or resumed (the Schedules window refreshes).
     static OnChange := ""
@@ -86,6 +90,8 @@ class Schedules {
         Schedules.runs.CaseSense := "Off"
         Schedules.paused := Map()
         Schedules.paused.CaseSense := "Off"
+        Schedules._otherPaused := []
+        Schedules._otherRuns := Map()
         Schedules.problems := problems is Array ? problems : []
         Schedules._handlers := Map()
         Schedules._handlers.CaseSense := "Off"
@@ -814,6 +820,10 @@ class Schedules {
         if (IsObject(token) && (!spec.HasOwnProp("waitToken") || spec.waitToken != token))
             return ; a cancelled wait; the pending one belongs to a later run
         Schedules._pending.Delete(spec)
+        if IsObject(spec.run) {
+            spec.run.result := "running"
+            Schedules._Changed()
+        }
         try {
             Schedules.RunSteps(spec, start)
         } catch as e {
@@ -1098,8 +1108,8 @@ class Schedules {
         return names
     }
 
-    ; Writes history and paused schedules to StatePath. History of schedules
-    ; no longer in the config is dropped.
+    ; Writes history and paused schedules to StatePath, keeping what was
+    ; saved for schedules this config doesn't have.
     static SaveState() {
         path := Schedules.StatePath
         if (path = "")
@@ -1114,6 +1124,14 @@ class Schedules {
         for name in Schedules.paused {
             if known.Has(name)
                 paused.Push(name)
+        }
+        for name in Schedules._otherPaused {
+            if !known.Has(name)
+                paused.Push(name)
+        }
+        for name, list in Schedules._otherRuns {
+            if !known.Has(name)
+                hist[name] := list
         }
         try {
             SplitPath(path, , &dir)
@@ -1143,12 +1161,13 @@ class Schedules {
         if !(data is Map)
             return
         known := Schedules._KnownNames()
-        dropped := false
         paused := MapGet(data, "paused", [])
         if (paused is Array) {
             for name in paused {
-                if IsObject(name) || !known.Has(name) {
-                    dropped := true
+                if IsObject(name)
+                    continue
+                if !known.Has(name) {
+                    Schedules._otherPaused.Push(name)
                     continue
                 }
                 ; A schedule that is disabled or for another PC for now keeps
@@ -1160,8 +1179,10 @@ class Schedules {
         }
         hist := MapGet(data, "history", "")
         for name, list in (hist is Map ? hist : Map()) {
-            if (!known.Has(name) || !(list is Array)) {
-                dropped := true
+            if !(list is Array)
+                continue
+            if !known.Has(name) {
+                Schedules._otherRuns[name] := list
                 continue
             }
             records := []
@@ -1174,10 +1195,6 @@ class Schedules {
                 records.RemoveAt(1)
             Schedules.runs[name] := records
         }
-        ; Forget removed schedules on disk too, so a new one with the same
-        ; name starts fresh.
-        if (dropped)
-            Schedules.SaveState()
     }
 
     static _InactiveAllowsPause(name) {
