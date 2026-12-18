@@ -163,7 +163,8 @@ class ScheduleHistory_Tests {
         text := ScheduleManager._Lines(rec.log)
         Assert.Contains(text, "Started: lock.")
         Assert.Contains(text, "OK: test.one")
-        Assert.Contains(text, "Failed: test.boom: nope")
+        Assert.Contains(text, "Failed: test.boom (Error; details in the status log).")
+        Assert.False(InStr(text, "nope"), "the message can quote arguments")
         Assert.Contains(text, "Finished with 1 failed step.")
         Assert.Equal(["test.boom: nope"], ScheduleHistory_Tests.Errors, "still reported like a hotkey's")
     }
@@ -437,6 +438,14 @@ class ScheduleHistory_Tests {
         Assert.Equal("20261214080000", items[3].at)
     }
 
+    static Test_EveryCountsFromItsLastFiring() {
+        s := ScheduleHistory_Tests.Add('{ "name": "e", "every": "10m", "action": "test.one" }')
+        s.everyStart := "20261214060000"
+        Schedules._RunLater(s, "every", 0)
+        Assert.True(s.everyStart > "20261214060000", "moved to this firing")
+        Assert.Equal(["one"], ScheduleHistory_Tests.Calls)
+    }
+
     static Test_UpcomingCronOnlyAndEventsOnly() {
         s := ScheduleHistory_Tests.Add('{ "name": "c", "cron": "30 7 * * mon-fri", "action": "test.one" }')
         items := Schedules.Upcoming(s, "20261218080000", 2)
@@ -492,6 +501,8 @@ class ScheduleManager_Tests {
         Assert.Equal("Fri, Dec 18 07:00", ScheduleManager.WhenText("20261218070000", now))
         Assert.Equal("Fri, Jan 1 2027 07:00", ScheduleManager.WhenText("20270101070000", now))
         Assert.Equal("", ScheduleManager.WhenText("", now))
+        Assert.Equal("Today 19:00:05", ScheduleManager.WhenText("20261214190005", now))
+        Assert.Equal("Today 19:00:00", ScheduleManager.WhenText("20261214190000", now, true))
     }
 
     static Test_InText() {

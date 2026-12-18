@@ -44,12 +44,13 @@ class ScheduleManager {
     }
 
     ; "Today 19:00", "Tomorrow 07:00", "Yesterday 22:15", or "Mon, Dec 15 07:00"
-    ; (with the year when it differs from now's).
-    static WhenText(stamp, now) {
+    ; (with the year when it differs from now's). Seconds show when asked for
+    ; or when not zero (short every intervals).
+    static WhenText(stamp, now, seconds := false) {
         if (stamp = "")
             return ""
         day := SubStr(stamp, 1, 8), today := SubStr(now, 1, 8)
-        clock := FormatTime(stamp, "HH:mm")
+        clock := FormatTime(stamp, seconds || SubStr(stamp, 13, 2) != "00" ? "HH:mm:ss" : "HH:mm")
         if (day = today)
             return "Today " clock
         if (day = SubStr(DateAdd(now, 1, "Days"), 1, 8))
@@ -407,7 +408,7 @@ class ScheduleManager {
         lv.Delete()
         selectRow := 0
         for row, rec in ordered {
-            lv.Add("", ScheduleManager.WhenText(rec.start, now) FormatTime(rec.start, ":ss"), rec.trigger,
+            lv.Add("", ScheduleManager.WhenText(rec.start, now, true), rec.trigger,
                 ScheduleManager.ResultLabel(rec), ScheduleManager.RunDuration(rec))
             if (rec = ScheduleManager._shownRun)
                 selectRow := row

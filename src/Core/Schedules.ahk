@@ -738,7 +738,8 @@ class Schedules {
                 return failed
             } catch as e {
                 failed := 1
-                Schedules._Log(spec, "Failed: " e.Message)
+                StatusLog.Warn("schedule " spec.name ": " e.Message)
+                Schedules._Log(spec, "Failed (" Type(e) "; details in the status log).")
                 throw e
             } finally {
                 spec.running := false
@@ -749,7 +750,8 @@ class Schedules {
             return Schedules.RunSteps(spec)
         } catch as e {
             spec.running := false
-            Schedules._Log(spec, "Failed: " e.Message)
+            StatusLog.Warn("schedule " spec.name ": " e.Message)
+            Schedules._Log(spec, "Failed (" Type(e) "; details in the status log).")
             Schedules._EndRun(spec, "failed")
             throw e
         }
@@ -796,7 +798,10 @@ class Schedules {
                 failed++
                 if IsObject(spec.run)
                     spec.run.failures++
-                Schedules._Log(spec, "Failed: " step.action ": " e.Message)
+                ; The message can quote arguments, so history gets only the
+                ; action; the status log keeps the message.
+                StatusLog.Warn("schedule " spec.name ": " step.action " failed: " e.Message)
+                Schedules._Log(spec, "Failed: " step.action " (" Type(e) "; details in the status log).")
                 if (failed = 1)
                     spec.lastError := e
                 if !e.HasOwnProp("scheduleReported") {
@@ -836,12 +841,15 @@ class Schedules {
         } catch as e {
             spec.running := false
             StatusLog.Warn("schedule " spec.name ": " e.Message)
-            Schedules._Log(spec, "Failed: " e.Message)
+            Schedules._Log(spec, "Failed (" Type(e) "; details in the status log).")
             Schedules._EndRun(spec, "failed")
         }
     }
 
     static _RunLater(spec, trigger, delayMs, *) {
+        ; A repeating timer counts its next interval from this firing.
+        if (trigger = "every")
+            spec.everyStart := A_Now
         ; A paused schedule doesn't queue a delayed run, which could fire
         ; after it's resumed. Run checks again when the delay ends.
         if (Schedules.IsPaused(spec)) {
@@ -971,7 +979,7 @@ class Schedules {
 
     ; The next `count` timed runs after `now`, soonest first: [{ at, trigger }]
     ; with at as YYYYMMDDHHMISS. Events aren't timed, so they aren't listed;
-    ; every times count from when the schedules started.
+    ; every times count from its last firing (or from when schedules started).
     static Upcoming(spec, now := A_Now, count := 10) {
         items := []
         for expr in spec.crons {
