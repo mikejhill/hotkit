@@ -65,9 +65,10 @@ every schedule in the config, including disabled ones, ones for other PCs
 - the next ten timed runs (`cron` and `every`), and the events it runs on;
 - its last 25 runs: when, what triggered it, the result (*OK*, *Failed*,
   *Skipped*, *Cancelled*, or *Interrupted* when Hotkit stopped mid-run), how
-  long it took, and a log of each step and any error. The log names each
-  step's action but not its arguments, so text a step types or a command line
-  isn't copied into the history file.
+  long it took, and a log of each step. The log names each step's action but
+  not its arguments or error messages, which can quote them, so text a step
+  types or a command line isn't copied into the history file. Error messages
+  are in the status log (*Open Status Log*).
 
 The buttons act on the selected schedule:
 
