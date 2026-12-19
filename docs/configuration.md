@@ -389,6 +389,9 @@ default; `0` skips the wait), and then ends any of its processes still running.
 sends keys while the app runs, such as a global shortcut that only the running
 app answers, and launches it otherwise; with `focus` set to `true` it first
 activates the app's most recent window (matched by `match`).
+`exe` covers every process with that name in your Windows session, except
+Hotkit itself, so don't use it for shared programs such as `python.exe` or
+`AutoHotkey64.exe`.
 
 ## Quick Windows
 

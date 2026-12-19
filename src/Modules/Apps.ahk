@@ -91,12 +91,14 @@ class AppsModule {
 
     static IsRunning(id) => AppsModule.SessionPids(AppsModule.Exe(id)).Length > 0
 
-    ; Ids of this app's processes in the current Windows session (not other signed-in users').
+    ; Ids of this app's processes in the current Windows session (not other signed-in
+    ; users'), never Hotkit's own process.
     static SessionPids(exe) {
-        own := AppsModule.SessionId(DllCall("Kernel32\GetCurrentProcessId", "UInt"))
+        self := DllCall("Kernel32\GetCurrentProcessId", "UInt")
+        own := AppsModule.SessionId(self)
         out := []
         for pid in AppsModule.MatchingPids(WindowsProcessSnapshot.List(), exe)
-            if (AppsModule.SessionId(pid) = own)
+            if (pid != self && AppsModule.SessionId(pid) = own)
                 out.Push(pid)
         return out
     }
