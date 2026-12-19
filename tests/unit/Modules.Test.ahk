@@ -332,6 +332,20 @@ class Modules_Tests {
         Assert.Throws(() => AppsModule.Get("a"), "run")
     }
 
+    static Test_AppsExeAndQuitTimeout() {
+        AppsModule.Apps := Map(
+            "a", Map("name", "A", "run", "a.exe"),
+            "b", Map("run", "b.exe", "exe", "b.exe", "quitTimeoutMs", 500))
+        Assert.Throws(() => AppsModule.Exe("a"), "exe")
+        Assert.Equal("b.exe", AppsModule.Exe("b"))
+        Assert.Equal(3000, AppsModule.QuitTimeout(AppsModule.Apps["a"]))
+        Assert.Equal(500, AppsModule.QuitTimeout(AppsModule.Apps["b"]))
+        Assert.Equal(0, AppsModule.QuitTimeout(Map("quitTimeoutMs", 0)))
+        Assert.Equal(3000, AppsModule.QuitTimeout(Map("quitTimeoutMs", -1)))
+        Assert.Equal(3000, AppsModule.QuitTimeout(Map("quitTimeoutMs", "soon")))
+        Assert.Throws(() => AppsModule.Exe("missing"), "Unknown app")
+    }
+
     static Test_OsdFilter() {
         rows := [
             { keys: "RCtrl+PgUp", description: "Brighter", action: "brightness.increase", modifier: "", layers: "", onLayer: true, group: "", source: "config" },

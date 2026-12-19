@@ -9,13 +9,18 @@
 ;       "name": "Notepad",                    // toast label
 ;       "run": "notepad.exe",                 // command line passed to Run
 ;       "match": "ahk_exe notepad.exe",       // WinTitle (RegEx title match mode)
-;       "options": ""                         // Run options: Min, Max, Hide
+;       "options": "",                        // Run options: Min, Max, Hide
+;       "exe": "notepad.exe",                 // process name, for app.quit / app.toggleRunning / app.send
+;       "quitTimeoutMs": 3000                 // how long app.quit waits after asking windows to close
 ;     }
 ;   }
 ;
 ; app.toggle activates the app's window, minimizes it if already active, or
 ; launches it when no window exists. app.cycle switches between the app's
 ; windows (most recent first, then rotating) and launches it when none exist.
+; app.quit asks the app's windows to close, then ends its processes if they are
+; still running after quitTimeoutMs. app.toggleRunning launches or quits it.
+; app.send sends keys while the app runs (optionally to its window), else launches it.
 class AppsModule {
     static Name := "apps"
     static Apps := Map()
@@ -28,6 +33,10 @@ class AppsModule {
         reg("app.toggle", (id) => AppsModule.Toggle(id), "Focus, minimize, or launch an app", "app id")
         reg("app.cycle", (id) => AppsModule.Toggle(id, true), "Switch between an app's windows, or launch it", "app id")
         reg("app.launch", (id) => AppsModule.Launch(id), "Launch an app", "app id")
+        reg("app.quit", (id) => AppsModule.Quit(id), "Quit an app: close its windows, then end its process if it is still running", "app id")
+        reg("app.toggleRunning", (id) => AppsModule.ToggleRunning(id), "Launch an app, or quit it if it is running", "app id")
+        reg("app.send", (id, keys, focus := false) => AppsModule.SendKeys(id, keys, focus),
+            "Send keystrokes while an app is running (to its window if focus is true), or launch it", "app id, keys, [focus]")
         reg("run", (command, options := "", workingDir := "") => Run(Paths.Expand(command), Paths.Expand(workingDir), options),
             "Run a command line", "command, [options], [workingDir]")
         reg("run.wait", (command, options := "", workingDir := "") => RunWait(Paths.Expand(command), Paths.Expand(workingDir), options),
@@ -63,5 +72,79 @@ class AppsModule {
         app := AppsModule.Get(id)
         options := MapGet(app, "options", "")
         AppUtil.LaunchApp(MapGet(app, "name", id), Paths.Expand(app["run"]), options != "" ? options : unset)
+    }
+
+    ; The app's process name, required by the actions that check whether it runs.
+    static Exe(id) {
+        exe := MapGet(AppsModule.Get(id), "exe", "")
+        if (exe = "")
+            throw ValueError("App '" id "' needs an `"exe`" (process name) for this action.")
+        return exe
+    }
+
+    ; How long app.quit waits for the app to exit on its own before ending it.
+    static QuitTimeout(app) {
+        t := MapGet(app, "quitTimeoutMs", 3000)
+        return (IsNumber(t) && t >= 0) ? Integer(t) : 3000
+    }
+
+    static IsRunning(id) => !!ProcessExist(AppsModule.Exe(id))
+
+    static ToggleRunning(id) {
+        if AppsModule.IsRunning(id)
+            AppsModule.Quit(id)
+        else
+            AppsModule.Launch(id)
+    }
+
+    static Quit(id) {
+        app := AppsModule.Get(id)
+        exe := AppsModule.Exe(id)
+        name := MapGet(app, "name", id)
+        if !ProcessExist(exe) {
+            Toast.ShowToast(, name, "Not Running")
+            return
+        }
+        Toast.ShowToast(, "Quitting:", name)
+        timeout := AppsModule.QuitTimeout(app)
+        if (timeout = 0)
+            return AppsModule.EndProcesses(exe)
+        for hwnd in AppUtil.Windows("ahk_exe \Q" exe "\E")
+            try PostMessage(0x0010, 0, 0, , "ahk_id " hwnd)  ; WM_CLOSE, without waiting on the window
+        ; Check back later instead of blocking other hotkeys while the app shuts down.
+        SetTimer(() => AppsModule.EndProcesses(exe), -timeout)
+    }
+
+    ; Ends every process with this name. Returns how many were ended.
+    static EndProcesses(exe) {
+        ended := 0
+        loop 20 {
+            if !ProcessExist(exe)
+                break
+            if ProcessClose(exe)
+                ended++
+            else
+                break
+        }
+        return ended
+    }
+
+    static SendKeys(id, keys, focus := false) {
+        app := AppsModule.Get(id)
+        if !AppsModule.IsRunning(id)
+            return AppsModule.Launch(id)
+        if (focus) {
+            match := MapGet(app, "match", "")
+            if (match = "")
+                throw ValueError("App '" id "' needs a `"match`" to send keys to its window.")
+            windows := AppUtil.Windows(match)
+            if !windows.Length
+                return
+            hwnd := FocusHistory.MostRecent(windows, FocusHistory.Seq)
+            WinActivate(hwnd)
+            if !WinWaitActive("ahk_id " hwnd, , 1)
+                return
+        }
+        Send(keys)
     }
 }

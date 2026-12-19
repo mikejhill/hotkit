@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `app.quit`, `app.toggleRunning`, and `app.send` actions, for apps that should only run while you need them. An app's new `exe` field names its process; `quitTimeoutMs` sets how long `app.quit` lets it close on its own before ending it.
+
 ## [2.7.0] - 2026-12-18
 
 ### Added

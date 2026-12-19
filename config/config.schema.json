@@ -380,7 +380,7 @@
     },
     "apps": {
       "type": "object",
-      "description": "Apps used by app.toggle / app.launch.",
+      "description": "Apps used by app.toggle, app.cycle, app.launch, app.quit, app.toggleRunning, and app.send.",
       "additionalProperties": {
         "type": "object",
         "required": [
@@ -399,6 +399,16 @@
           },
           "options": {
             "type": "string"
+          },
+          "exe": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Process name, used by app.quit, app.toggleRunning, and app.send."
+          },
+          "quitTimeoutMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How long app.quit waits for the app to exit before ending it (default 3000; 0 ends it at once)."
           }
         },
         "additionalProperties": false

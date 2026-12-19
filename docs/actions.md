@@ -13,7 +13,10 @@ pass `args` as a JSON array in the order listed under **Arguments**
 | --- | --- | --- |
 | `app.cycle` | app id | Switch between an app's windows, or launch it |
 | `app.launch` | app id | Launch an app |
+| `app.quit` | app id | Quit an app: close its windows, then end its process if it is still running |
+| `app.send` | app id, keys, [focus] | Send keystrokes while an app is running (to its window if focus is true), or launch it |
 | `app.toggle` | app id | Focus, minimize, or launch an app |
+| `app.toggleRunning` | app id | Launch an app, or quit it if it is running |
 | `hotkey.trigger` | hotkey | Trigger another hotkey by its notation |
 | `run` | command, [options], [workingDir] | Run a command line |
 | `run.wait` | command, [options], [workingDir] | Run a command line and wait for it |

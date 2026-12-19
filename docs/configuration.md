@@ -72,7 +72,7 @@ promotion silently do nothing. Pass `--allow-virtualized` to start anyway.
 | `groups` | Named sets of bindings that can be switched on and off |
 | `bindings` | The shortcuts |
 | `schedules` | Actions run on a cron schedule, at an interval, or on events such as startup, lock, and unlock; see [schedules.md](schedules.md) |
-| `apps` | Apps used by `app.toggle` and `app.launch` |
+| `apps` | Apps used by the `app.*` actions |
 | `quickWindows` | Floating windows used by `quickWindow.*` |
 | `placements` | Window placement rules used by `placement.apply`, `window.place`, and layouts; see [window-placement.md](window-placement.md) |
 | `layouts` | Sets of windows restored by `layout.restore`; see [window-placement.md](window-placement.md#layouts) |
@@ -368,6 +368,27 @@ the same window.
 first, then each press rotates to the next. It skips windows on other virtual
 desktops, never minimizes, and launches the app when no window exists. A common
 pattern is `app.toggle` on a key and `app.cycle` on Shift plus the same key.
+
+Give an app its process name in `exe` to control whether it runs:
+
+```jsonc
+"apps": {
+  "notes": {
+    "name": "Notes",
+    "run": "notepad.exe",
+    "match": "ahk_exe notepad.exe",
+    "exe": "notepad.exe",
+    "quitTimeoutMs": 3000
+  }
+}
+```
+
+`app.quit` asks the app's windows to close, waits `quitTimeoutMs` (3000 by
+default; `0` skips the wait), and then ends any of its processes still running.
+`app.toggleRunning` launches the app, or quits it when it runs. `app.send`
+sends keys while the app runs, such as a global shortcut that only the running
+app answers, and launches it otherwise; with `focus` set to `true` it first
+activates the app's most recent window (matched by `match`).
 
 ## Quick Windows
 
