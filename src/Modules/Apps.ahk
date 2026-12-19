@@ -109,13 +109,16 @@ class AppsModule {
         }
         Toast.ShowToast(, "Quitting:", name)
         timeout := AppsModule.QuitTimeout(app)
+        started := Map()
+        for pid in pids
+            started[pid] := AppsModule.CreationTime(pid)
         if (timeout = 0)
-            return AppsModule.EndSurvivors(pids, exe)
+            return AppsModule.EndSurvivors(pids, exe, started)
         for hwnd in AppsModule.ProcessWindows(pids)
             try PostMessage(0x0010, 0, 0, , "ahk_id " hwnd)  ; WM_CLOSE, without waiting on the window
         ; Check back later instead of blocking other hotkeys while the app shuts down.
         ; Only the processes seen now are ended, so an instance started meanwhile survives.
-        SetTimer(() => AppsModule.EndSurvivors(pids, exe), -timeout)
+        SetTimer(() => AppsModule.EndSurvivors(pids, exe, started), -timeout)
     }
 
     ; Pure: ids of the processes in a snapshot ({ Pid, Name } items) named exe, ignoring case.
@@ -155,13 +158,30 @@ class AppsModule {
         return out
     }
 
-    ; Ends each of the original processes that is still running. Returns how many were ended.
-    static EndSurvivors(pids, exe) {
+    ; Ends each of the original processes that is still running. A process whose id was
+    ; reused (its creation time changed) is left alone. Returns how many were ended.
+    static EndSurvivors(pids, exe, started) {
         ended := 0
-        for pid in AppsModule.Survivors(WindowsProcessSnapshot.List(), pids, exe)
+        for pid in AppsModule.Survivors(WindowsProcessSnapshot.List(), pids, exe) {
+            if (AppsModule.CreationTime(pid) != started[pid])
+                continue
             if ProcessClose(pid)
                 ended++
+        }
         return ended
+    }
+
+    ; A process's creation time (FILETIME as an integer), or 0 when it can't be read.
+    static CreationTime(pid) {
+        h := DllCall("Kernel32\OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")  ; PROCESS_QUERY_LIMITED_INFORMATION
+        if !h
+            return 0
+        try {
+            times := Buffer(32, 0)
+            if !DllCall("Kernel32\GetProcessTimes", "Ptr", h, "Ptr", times, "Ptr", times.Ptr + 8, "Ptr", times.Ptr + 16, "Ptr", times.Ptr + 24)
+                return 0
+            return NumGet(times, 0, "Int64")
+        } finally DllCall("Kernel32\CloseHandle", "Ptr", h)
     }
 
     static SendKeys(id, keys, focus := false) {
@@ -172,7 +192,14 @@ class AppsModule {
             match := MapGet(app, "match", "")
             if (match = "")
                 throw ValueError("App '" id "' needs a `"match`" to send keys to its window.")
-            windows := AppUtil.Windows(match)
+            ; Only windows of the app's own process, even if match is broad.
+            own := Map()
+            for hwnd in AppsModule.ProcessWindows(AppsModule.MatchingPids(WindowsProcessSnapshot.List(), AppsModule.Exe(id)))
+                own[hwnd] := true
+            windows := []
+            for hwnd in AppUtil.Windows(match)
+                if own.Has(hwnd)
+                    windows.Push(hwnd)
             if !windows.Length
                 return
             hwnd := FocusHistory.MostRecent(windows, FocusHistory.Seq)
