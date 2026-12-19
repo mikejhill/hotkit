@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0
 
 #Include %A_LineFile%\..\..\Lib\AppUtil.ahk
+#Include %A_LineFile%\..\..\Lib\WindowsProcessSnapshot.ahk
 
 ; Generic launch / focus / send actions. Which apps exist is user config:
 ;
@@ -101,31 +102,65 @@ class AppsModule {
         app := AppsModule.Get(id)
         exe := AppsModule.Exe(id)
         name := MapGet(app, "name", id)
-        if !ProcessExist(exe) {
+        pids := AppsModule.MatchingPids(WindowsProcessSnapshot.List(), exe)
+        if !pids.Length {
             Toast.ShowToast(, name, "Not Running")
             return
         }
         Toast.ShowToast(, "Quitting:", name)
         timeout := AppsModule.QuitTimeout(app)
         if (timeout = 0)
-            return AppsModule.EndProcesses(exe)
-        for hwnd in AppUtil.Windows("ahk_exe \Q" exe "\E")
+            return AppsModule.EndSurvivors(pids, exe)
+        for hwnd in AppsModule.ProcessWindows(pids)
             try PostMessage(0x0010, 0, 0, , "ahk_id " hwnd)  ; WM_CLOSE, without waiting on the window
         ; Check back later instead of blocking other hotkeys while the app shuts down.
-        SetTimer(() => AppsModule.EndProcesses(exe), -timeout)
+        ; Only the processes seen now are ended, so an instance started meanwhile survives.
+        SetTimer(() => AppsModule.EndSurvivors(pids, exe), -timeout)
     }
 
-    ; Ends every process with this name. Returns how many were ended.
-    static EndProcesses(exe) {
-        ended := 0
-        loop 20 {
-            if !ProcessExist(exe)
-                break
-            if ProcessClose(exe)
-                ended++
-            else
-                break
+    ; Pure: ids of the processes in a snapshot ({ Pid, Name } items) named exe, ignoring case.
+    static MatchingPids(processes, exe) {
+        pids := []
+        for p in processes
+            if (StrLower(p.Name) = StrLower(exe))
+                pids.Push(p.Pid)
+        return pids
+    }
+
+    ; Pure: which of the original pids still run under the same name in a new snapshot.
+    static Survivors(processes, pids, exe) {
+        current := Map()
+        for pid in AppsModule.MatchingPids(processes, exe)
+            current[pid] := true
+        out := []
+        for pid in pids
+            if current.Has(pid)
+                out.Push(pid)
+        return out
+    }
+
+    ; Visible top-level windows owned by any of these processes.
+    static ProcessWindows(pids) {
+        wanted := Map()
+        for pid in pids
+            wanted[pid] := true
+        out := []
+        for hwnd in WinGetList() {
+            try pid := WinGetPID("ahk_id " hwnd)
+            catch
+                continue
+            if wanted.Has(pid) && DllCall("user32\IsWindowVisible", "ptr", hwnd, "int")
+                out.Push(hwnd)
         }
+        return out
+    }
+
+    ; Ends each of the original processes that is still running. Returns how many were ended.
+    static EndSurvivors(pids, exe) {
+        ended := 0
+        for pid in AppsModule.Survivors(WindowsProcessSnapshot.List(), pids, exe)
+            if ProcessClose(pid)
+                ended++
         return ended
     }
 

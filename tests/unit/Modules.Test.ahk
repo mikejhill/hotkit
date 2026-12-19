@@ -346,6 +346,21 @@ class Modules_Tests {
         Assert.Throws(() => AppsModule.Exe("missing"), "Unknown app")
     }
 
+    static Test_AppsQuitTargetsExactProcesses() {
+        snap := [{ Pid: 10, Name: "Foo.exe" }, { Pid: 11, Name: "otherfoo.exe" }, { Pid: 12, Name: "foo.exe" }, { Pid: 13, Name: "foo.exe.bak" }]
+        pids := AppsModule.MatchingPids(snap, "FOO.EXE")
+        Assert.Equal(2, pids.Length)
+        Assert.Equal(10, pids[1])
+        Assert.Equal(12, pids[2])
+        ; 10 exited, 12 is still running, 20 is a new instance started after the quit began.
+        later := [{ Pid: 12, Name: "foo.exe" }, { Pid: 20, Name: "foo.exe" }]
+        left := AppsModule.Survivors(later, pids, "foo.exe")
+        Assert.Equal(1, left.Length)
+        Assert.Equal(12, left[1])
+        ; A reused pid now running another program is left alone.
+        Assert.Equal(0, AppsModule.Survivors([{ Pid: 12, Name: "notepad.exe" }], pids, "foo.exe").Length)
+    }
+
     static Test_OsdFilter() {
         rows := [
             { keys: "RCtrl+PgUp", description: "Brighter", action: "brightness.increase", modifier: "", layers: "", onLayer: true, group: "", source: "config" },
