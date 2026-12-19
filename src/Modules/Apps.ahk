@@ -89,7 +89,24 @@ class AppsModule {
         return (IsNumber(t) && t >= 0) ? Integer(t) : 3000
     }
 
-    static IsRunning(id) => !!ProcessExist(AppsModule.Exe(id))
+    static IsRunning(id) => AppsModule.SessionPids(AppsModule.Exe(id)).Length > 0
+
+    ; Ids of this app's processes in the current Windows session (not other signed-in users').
+    static SessionPids(exe) {
+        own := AppsModule.SessionId(DllCall("Kernel32\GetCurrentProcessId", "UInt"))
+        out := []
+        for pid in AppsModule.MatchingPids(WindowsProcessSnapshot.List(), exe)
+            if (AppsModule.SessionId(pid) = own)
+                out.Push(pid)
+        return out
+    }
+
+    static SessionId(pid) {
+        sid := 0
+        if !DllCall("Kernel32\ProcessIdToSessionId", "UInt", pid, "UInt*", &sid)
+            return -1
+        return sid
+    }
 
     static ToggleRunning(id) {
         if AppsModule.IsRunning(id)
@@ -102,7 +119,7 @@ class AppsModule {
         app := AppsModule.Get(id)
         exe := AppsModule.Exe(id)
         name := MapGet(app, "name", id)
-        pids := AppsModule.MatchingPids(WindowsProcessSnapshot.List(), exe)
+        pids := AppsModule.SessionPids(exe)
         if !pids.Length {
             Toast.ShowToast(, name, "Not Running")
             return
@@ -162,12 +179,9 @@ class AppsModule {
     ; reused (its creation time changed) is left alone. Returns how many were ended.
     static EndSurvivors(pids, exe, started) {
         ended := 0
-        for pid in AppsModule.Survivors(WindowsProcessSnapshot.List(), pids, exe) {
-            if (AppsModule.CreationTime(pid) != started[pid])
-                continue
-            if ProcessClose(pid)
+        for pid in AppsModule.Survivors(WindowsProcessSnapshot.List(), pids, exe)
+            if AppsModule.EndIfStartedAt(pid, started[pid])
                 ended++
-        }
         return ended
     }
 
@@ -176,11 +190,29 @@ class AppsModule {
         h := DllCall("Kernel32\OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")  ; PROCESS_QUERY_LIMITED_INFORMATION
         if !h
             return 0
+        try return AppsModule.HandleCreationTime(h)
+        finally DllCall("Kernel32\CloseHandle", "Ptr", h)
+    }
+
+    static HandleCreationTime(h) {
+        times := Buffer(32, 0)
+        if !DllCall("Kernel32\GetProcessTimes", "Ptr", h, "Ptr", times, "Ptr", times.Ptr + 8, "Ptr", times.Ptr + 16, "Ptr", times.Ptr + 24)
+            return 0
+        return NumGet(times, 0, "Int64")
+    }
+
+    ; Ends the process only if it is still the one created at `created`, checking and
+    ; ending through one handle so a reused id can't slip in between.
+    static EndIfStartedAt(pid, created) {
+        if !created
+            return false
+        h := DllCall("Kernel32\OpenProcess", "UInt", 0x1001, "Int", 0, "UInt", pid, "Ptr")  ; TERMINATE | QUERY_LIMITED_INFORMATION
+        if !h
+            return false
         try {
-            times := Buffer(32, 0)
-            if !DllCall("Kernel32\GetProcessTimes", "Ptr", h, "Ptr", times, "Ptr", times.Ptr + 8, "Ptr", times.Ptr + 16, "Ptr", times.Ptr + 24)
-                return 0
-            return NumGet(times, 0, "Int64")
+            if (AppsModule.HandleCreationTime(h) != created)
+                return false
+            return !!DllCall("Kernel32\TerminateProcess", "Ptr", h, "UInt", 0)
         } finally DllCall("Kernel32\CloseHandle", "Ptr", h)
     }
 
@@ -194,7 +226,7 @@ class AppsModule {
                 throw ValueError("App '" id "' needs a `"match`" to send keys to its window.")
             ; Only windows of the app's own process, even if match is broad.
             own := Map()
-            for hwnd in AppsModule.ProcessWindows(AppsModule.MatchingPids(WindowsProcessSnapshot.List(), AppsModule.Exe(id)))
+            for hwnd in AppsModule.ProcessWindows(AppsModule.SessionPids(AppsModule.Exe(id)))
                 own[hwnd] := true
             windows := []
             for hwnd in AppUtil.Windows(match)
