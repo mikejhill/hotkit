@@ -491,6 +491,64 @@ class ScheduleHistory_Tests {
         Assert.Equal("", Schedules.ResultText({ action: "x" }, "private output"), "other results aren't kept")
     }
 
+    ; Registers a fake run.wait whose capture returns r, and runs one step of it.
+    static RunCaptured(r, extra := "") {
+        calls := []
+        info := ActionRegistry.Register("run.wait", (args*) => (calls.Push("plain"), 0))
+        info.capture := (args*) => (calls.Push("capture " args[1]), r)
+        s := ScheduleHistory_Tests.Add('{ "name": "p", "on": "lock", "action": "run.wait", "args": ["tool"]' extra ' }')
+        Schedules.Run(s, "manual", false)
+        ActionRegistry.Unregister("run.wait")
+        return calls
+    }
+
+    static LogText(name) {
+        out := ""
+        for line in ScheduleHistory_Tests.Last(name).log
+            out .= SubStr(line, 11) "`n"
+        return out
+    }
+
+    static Test_ProgramOutputIsLogged() {
+        calls := ScheduleHistory_Tests.RunCaptured({ exitCode: 0, output: "one`ntwo", captured: true, cut: false })
+        Assert.Equal(["capture tool"], calls)
+        Assert.Equal("Started: manual.`nOutput:`n    one`n    two`nOK: run.wait (exit code 0)`nFinished.`n",
+            ScheduleHistory_Tests.LogText("p"))
+    }
+
+    static Test_OutputOfAFailedProgramIsLogged() {
+        ScheduleHistory_Tests.RunCaptured({ exitCode: 2, output: "bad", captured: true, cut: false })
+        Assert.Contains(ScheduleHistory_Tests.LogText("p"), "Output:`n    bad`nFailed: run.wait")
+        Assert.Equal("failed", ScheduleHistory_Tests.Last("p").result)
+        Assert.Equal(["run.wait: the command exited with code 2."], ScheduleHistory_Tests.Errors)
+    }
+
+    static Test_CaptureOutputCanBeTurnedOff() {
+        calls := ScheduleHistory_Tests.RunCaptured({ exitCode: 0, output: "secret", captured: true, cut: false },
+            ', "captureOutput": false')
+        Assert.Equal(["plain"], calls)
+        Assert.Equal("Started: manual.`nOK: run.wait (exit code 0)`nFinished.`n", ScheduleHistory_Tests.LogText("p"))
+        ScheduleHistory_Tests.Add('{ "name": "q", "on": "lock", "action": "test.one", "captureOutput": "no" }')
+        Assert.Contains(Schedules.problems[1], "'captureOutput' must be true or false")
+    }
+
+    static Test_OutputText() {
+        Assert.Equal("No output.", Schedules.OutputText({ output: "", captured: true, cut: false }))
+        Assert.Contains(Schedules.OutputText({ output: "", captured: false, cut: false }), "not captured")
+        Assert.Equal("Output (only the end is kept):`n    x", Schedules.OutputText({ output: "x", captured: true, cut: true }))
+    }
+
+    static Test_ProgramOutputSurvivesAReload() {
+        Schedules.StatePath := A_Temp "\hotkit-output-state-" A_TickCount ".json"
+        ScheduleHistory_Tests.RunCaptured({ exitCode: 0, output: 'C:\a "b"`tc', captured: true, cut: false })
+        before := ScheduleHistory_Tests.LogText("p")
+        Schedules.runs.Clear()
+        Schedules.LoadState()
+        FileDelete(Schedules.StatePath)
+        Assert.Contains(before, 'C:\a "b"`tc')
+        Assert.Equal(before, ScheduleHistory_Tests.LogText("p"))
+    }
+
     static Test_ConfigTextShowsBooleans() {
         s := ScheduleHistory_Tests.Add('{ "name": "b", "cron": "0 7 * * *", "catchUp": true, "action": "test.one", "allow": { "run": false } }')
         text := Schedules.ConfigText(s.raw)
@@ -597,6 +655,25 @@ class ScheduleManager_Tests {
         Assert.Contains(text, "Result:   OK")
         Assert.Contains(text, "(4s)")
         Assert.Contains(text, "07:00:04  Finished.")
+    }
+
+    static Test_RunTextSplitsProgramOutput() {
+        rec := { trigger: "cron", start: "20261214070000", end: "20261214070004", result: "ok", count: 1,
+            failures: 0, log: ["07:00:04  Output:`n    one`n    two"] }
+        Assert.Contains(ScheduleManager.RunText(rec), "Output:`r`n    one`r`n    two")
+    }
+
+    static Test_DetailsShowCaptureOutputForPrograms() {
+        ActionRegistry.Register("run.wait", (*) => 0)
+        on := ScheduleHistory_Tests.Add('{ "name": "on", "on": "lock", "actions": [{ "wait": "1s" }, "run.wait"] }')
+        off := ScheduleHistory_Tests.Add('{ "name": "off", "on": "lock", "action": "run.wait", "captureOutput": false }')
+        other := ScheduleHistory_Tests.Add('{ "name": "other", "on": "lock", "action": "test.one" }')
+        ActionRegistry.Unregister("run.wait")
+        Assert.True(RegExMatch(ScheduleManager.DetailsText(on, A_Now), "Capture Output: +Yes") > 0)
+        off := ScheduleManager.DetailsText(off, A_Now)
+        Assert.True(RegExMatch(off, "Capture Output: +No") > 0)
+        Assert.Contains(off, '"captureOutput": false')
+        Assert.False(InStr(ScheduleManager.DetailsText(other, A_Now), "Capture Output"))
     }
 
     static Test_TrayShowsSchedulesItem() {

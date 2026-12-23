@@ -35,6 +35,7 @@ or `on`. It runs whenever any of them fires.
 | `action`, `args` | Action id and positional arguments ([actions.md](actions.md)) |
 | `actions` | Instead of `action`: [steps](#several-actions) run in order |
 | `continueOnError` | With `actions`: keep going after a step fails. Default `false`: the remaining steps are skipped |
+| `captureOutput` | Keep what [`run.wait` programs print](#program-output) in the run's log. Default `true` |
 | `name` | Unique name for `schedule.run` and the status log. Defaults to `schedules[N]` |
 | `cron` | A [cron expression](#cron-expressions) in local time, or a list of them |
 | `every` | Run at this interval: `"90s"`, `"15m"`, `"2h"`, `"1d"`, `"1h30m"` (at most 24 days). The first run is one interval after Hotkit starts |
@@ -65,7 +66,8 @@ every schedule in the config, including disabled ones, ones for other PCs
 - the next ten timed runs (`cron` and `every`), and the events it runs on;
 - its last 25 runs: when, what triggered it, the result (*OK*, *Failed*,
   *Skipped*, *Cancelled*, or *Interrupted* when Hotkit stopped mid-run), how
-  long it took, and a log of each step. The log names each step's action but
+  long it took, and a log of each step, with what its
+  [programs printed](#program-output). The log names each step's action but
   not its arguments or error messages, which can quote them, so text a step
   types or a command line isn't copied into the history file. Error messages
   are in the status log (*Open Status Log*).
@@ -95,6 +97,37 @@ a `name` to keep their history when you reorder the list. History of a
 schedule removed from the config stays in the file and comes back if a
 schedule of that name returns. `every` runs count from when
 Hotkit started, so a reload starts their upcoming times over.
+
+## Program Output
+
+When a schedule runs a program with `run.wait`, what the program prints
+(standard output and errors, in order) goes into the run's log in the
+Schedules window once the program ends. The last 100 lines are kept, up to
+8,000 characters, without colors. Text is read as UTF-8 or UTF-16, or else in
+the console's code page.
+
+The output is saved with the history in `schedules.json` on this PC. Turn it
+off for a program that prints private text, or one whose own console window
+you want to read, since captured output doesn't appear there:
+
+```jsonc
+{ "name": "vault-sync", "every": "1h", "action": "run.wait", "args": ["vault.exe sync"],
+  "captureOutput": false }
+```
+
+Turning it off affects new runs; output already saved goes away as newer runs
+replace the last 25.
+
+A few things have no output to keep:
+
+- `run`, which doesn't wait for the program;
+- a program that writes to its own log file instead of printing;
+- what Windows can't start directly, such as a document or a program that asks
+  for administrator rights, and any program when the temp folder is on a drive
+  without sparse files, such as exFAT. The log then says the output wasn't
+  captured.
+
+Only schedules capture output; `run.wait` from a key or the tray doesn't.
 
 ## Several Actions
 

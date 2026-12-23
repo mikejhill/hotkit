@@ -27,6 +27,7 @@ for arg in A_Args {
 #Include %A_ScriptDir%\Lib\Debugger.ahk
 #Include %A_ScriptDir%\Lib\Toast.ahk
 #Include %A_ScriptDir%\Lib\JSON.ahk
+#Include %A_ScriptDir%\Lib\ProgramOutput.ahk
 #Include %A_ScriptDir%\Lib\PackageVirtualization.ahk
 #Include %A_ScriptDir%\Lib\Cron.ahk
 #Include %A_ScriptDir%\Lib\EditKeys.ahk

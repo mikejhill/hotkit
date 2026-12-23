@@ -6,6 +6,7 @@
     { "on": ["idle", "active"], "idleAfter": "10m", "action": "osd.toggle" },
     { "every": "30m", "action": "app.checkForUpdates", "machines": ["NO-SUCH-PC"] },
     { "on": "startup", "action": "schedule.run", "args": ["evening"], "enabled": false },
+    { "name": "quiet", "every": "1h", "action": "run.wait", "args": ["tool.exe"], "captureOutput": false, "machines": ["NO-SUCH-PC"] },
     { "name": "night", "cron": "0 22 * * *", "continueOnError": true, "actions": [
       { "action": "theme.set", "args": ["dark"] }, { "wait": "2s" }, { "action": "brightness.set", "args": [30] }, "power.allOff"
     ] }

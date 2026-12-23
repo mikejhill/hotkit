@@ -139,6 +139,12 @@ class ScheduleManager {
             add("Idle After", Schedules.DurationText(spec.idleAfter))
         if (spec.steps.Length > 1)
             add("Continue on Error", ScheduleManager.YesNo(spec.continueOnError))
+        for step in spec.steps {
+            if (step.HasOwnProp("action") && step.action = "run.wait") {
+                add("Capture Output", ScheduleManager.YesNo(spec.captureOutput))
+                break
+            }
+        }
         add("By Hand", ScheduleManager.AllowText(spec.allow))
         for problem in spec.problems
             add("Problem", problem)
@@ -195,8 +201,9 @@ class ScheduleManager {
         if (rec.result = "skipped" && rec.count > 1)
             lines.Push("Last:     " FormatTime(rec.end, "yyyy-MM-dd HH:mm:ss"))
         lines.Push("")
-        for line in rec.log
-            lines.Push(line)
+        ; An entry with a program's output has several lines.
+        for entry in rec.log
+            lines.Push(StrReplace(entry, "`n", "`r`n"))
         return ScheduleManager._Lines(lines)
     }
 

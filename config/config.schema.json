@@ -876,6 +876,10 @@
           "type": "boolean",
           "description": "With 'actions': keep running the remaining steps after one fails (default false: stop)."
         },
+        "captureOutput": {
+          "type": "boolean",
+          "description": "Keep what 'run.wait' programs print in the run's log, shown in the Schedules window and saved on this PC (default true). Set false for programs that print private text or that you use in their own window."
+        },
         "cron": {
           "oneOf": [
             {
