@@ -22,16 +22,15 @@ class ProgramOutput {
 
     ; Like RunWait, plus the program's output (stdout and stderr together).
     ; What can't be started directly (a document, a "*RunAs" command, a
-    ; program that needs elevation) is run by RunWait, with captured false.
+    ; program that needs elevation) is run by RunWait, with captured false; so
+    ; is everything when the temp folder's drive has no sparse files.
     static Run(command, options := "", workingDir := "") {
         started := ProgramOutput._Start(command, ProgramOutput.ShowMode(options), workingDir)
         if !IsObject(started)
             return { exitCode: RunWait(command, workingDir, options), output: "", captured: false, cut: false }
         ; Sleep keeps hotkeys and timers going, as RunWait does.
-        while (DllCall("WaitForSingleObject", "ptr", started.process, "uint", 0, "uint") = 0x102) {
-            ProgramOutput._Trim(started)
+        while (DllCall("WaitForSingleObject", "ptr", started.process, "uint", 0, "uint") = 0x102)
             Sleep(20)
-        }
         code := 0
         DllCall("GetExitCodeProcess", "ptr", started.process, "int*", &code)
         DllCall("CloseHandle", "ptr", started.process)
@@ -47,8 +46,11 @@ class ProgramOutput {
         head := Buffer(4096, 0)
         started.reader.Pos := 0
         utf16 := ProgramOutput.IsUtf16(head, started.reader.RawRead(head, head.Size))
-        ProgramOutput._Release(started)
+        started.done := true
+        ProgramOutput._Tend(started)
         text := ProgramOutput.Decode(data, length, utf16, start > 0)
+        if (start > 0)
+            text := ProgramOutput.FromLineStart(text)
         kept := ProgramOutput.Tail(ProgramOutput.Clean(text), start > 0)
         return { exitCode: code, output: kept.text, captured: true, cut: kept.cut }
     }
@@ -82,13 +84,16 @@ class ProgramOutput {
     }
 
     ; Pure: whether output that starts with these bytes is UTF-16: it has the
-    ; UTF-16 mark, or zero bytes mostly where UTF-16 puts them for spaces,
-    ; line ends, and Latin letters (wsl.exe prints it without a mark).
+    ; UTF-16 mark, a UTF-16 space or line end, or zero bytes mostly where
+    ; UTF-16 puts them for Latin letters (wsl.exe prints it without a mark).
     static IsUtf16(data, length) {
         if (length >= 2 && NumGet(data, 0, "UShort") = 0xFEFF)
             return true
         high := 0, low := 0
         loop length // 2 {
+            unit := NumGet(data, A_Index * 2 - 2, "UShort")
+            if (unit = 0x20 || unit = 0x0A || unit = 0x0D)
+                return true
             if !NumGet(data, A_Index * 2 - 2, "UChar")
                 low++
             if !NumGet(data, A_Index * 2 - 1, "UChar")
@@ -111,6 +116,10 @@ class ProgramOutput {
         return Trim(text, "`n")
     }
 
+    ; Pure: text without its first, partial line (or progress state), unless
+    ; that is all there is.
+    static FromLineStart(text) => (pos := RegExMatch(text, "[\r\n]")) ? SubStr(text, pos + 1) : text
+
     ; Pure: the end of text within MaxLines and MaxChars, starting at a line
     ; start when there is one; cut says whether anything was left out (or
     ; already had been).
@@ -118,14 +127,12 @@ class ProgramOutput {
         if (StrLen(text) > ProgramOutput.MaxChars) {
             ; The line break before the kept part, if there is one, means its
             ; first line is whole.
-            partial := SubStr(text, -ProgramOutput.MaxChars - 1, 1) != "`n"
+            whole := SubStr(text, -ProgramOutput.MaxChars - 1, 1) = "`n"
             cut := true
             text := SubStr(text, -ProgramOutput.MaxChars)
-        } else {
-            partial := cut
+            if !whole
+                text := ProgramOutput.FromLineStart(text)
         }
-        if (partial && (pos := InStr(text, "`n")))
-            text := SubStr(text, pos + 1)
         lines := StrSplit(text, "`n")
         if (lines.Length > ProgramOutput.MaxLines) {
             cut := true
@@ -136,8 +143,24 @@ class ProgramOutput {
         return { text: text, cut: cut }
     }
 
+    ; Pure except for looking at files: the command with its program's full
+    ; path when that is relative to workingDir, otherwise "".
+    static InWorkingDir(command, workingDir) {
+        if (workingDir = "" || !RegExMatch(command, '^\s*(?:"([^"]+)"|(\S+))(.*)$', &m))
+            return ""
+        program := m[1] m[2]
+        if RegExMatch(program, "^([A-Za-z]:|[\\/*])")
+            return ""
+        path := RTrim(workingDir, "\/") "\" program
+        for candidate in [path, path ".exe"] {
+            if (FileExist(candidate) && !DirExist(candidate))
+                return '"' candidate '"' m[3]
+        }
+        return ""
+    }
+
     ; Starts the command with its output going to a temporary file. Returns
-    ; { process, reader, freed }, or "" when Windows can't start it directly.
+    ; { process, reader, freed, ... }, or "" when Windows can't start it directly.
     ; mutate: off (Win32 process creation)
     static _Start(command, showMode, workingDir) {
         path := A_Temp "\hotkit-output-" ProcessExist() "-" A_TickCount "-" (++ProgramOutput._count) ".txt"
@@ -154,7 +177,7 @@ class ProgramOutput {
         try {
             reader := FileOpen(path, "rw")
             ; Sparse, so _Trim can give disk space back (FSCTL_SET_SPARSE).
-            DllCall("DeviceIoControl", "ptr", reader.Handle, "uint", 0x900C4, "ptr", 0, "uint", 0, "ptr", 0, "uint", 0, "uint*", 0, "ptr", 0)
+            sparse := DllCall("DeviceIoControl", "ptr", reader.Handle, "uint", 0x900C4, "ptr", 0, "uint", 0, "ptr", 0, "uint", 0, "uint*", 0, "ptr", 0)
             si := Buffer(A_PtrSize = 8 ? 104 : 68, 0)
             NumPut("uint", si.Size, si, 0)
             flags := A_PtrSize = 8 ? 60 : 44
@@ -165,12 +188,23 @@ class ProgramOutput {
             NumPut("ptr", out, si, handles + A_PtrSize)
             NumPut("ptr", out, si, handles + A_PtrSize * 2)
             pi := Buffer(A_PtrSize * 2 + 8, 0)
-            line := Buffer(StrPut(command, "UTF-16"), 0) ; CreateProcessW may write to it
-            StrPut(command, line, "UTF-16")
-            if DllCall("CreateProcessW", "ptr", 0, "ptr", line, "ptr", 0, "ptr", 0, "int", true, "uint", 0, "ptr", 0,
-                "ptr", workingDir = "" ? 0 : StrPtr(workingDir), "ptr", si, "ptr", pi) {
-                DllCall("CloseHandle", "ptr", NumGet(pi, A_PtrSize, "ptr"))
-                started := { process: NumGet(pi, 0, "ptr"), reader: reader, freed: ProgramOutput.HeadBytes }
+            ; Windows looks for the program in Hotkit's folder and PATH, not in
+            ; the working folder, so that is tried second.
+            for attempt in sparse ? [command, ProgramOutput.InWorkingDir(command, workingDir)] : [] {
+                if (attempt = "")
+                    continue
+                line := Buffer(StrPut(attempt, "UTF-16"), 0) ; CreateProcessW may write to it
+                StrPut(attempt, line, "UTF-16")
+                if DllCall("CreateProcessW", "ptr", 0, "ptr", line, "ptr", 0, "ptr", 0, "int", true, "uint", 0, "ptr", 0,
+                    "ptr", workingDir = "" ? 0 : StrPtr(workingDir), "ptr", si, "ptr", pi) {
+                    DllCall("CloseHandle", "ptr", NumGet(pi, A_PtrSize, "ptr"))
+                    started := { process: NumGet(pi, 0, "ptr"), reader: reader, freed: ProgramOutput.HeadBytes, done: false }
+                    ; A timer, so trimming goes on while another schedule or key
+                    ; interrupts the wait.
+                    started.timer := ProgramOutput._Tend.Bind(ProgramOutput, started)
+                    SetTimer(started.timer, 200)
+                    break
+                }
             }
         }
         DllCall("CloseHandle", "ptr", out)
@@ -186,19 +220,29 @@ class ProgramOutput {
         range := Buffer(16)
         NumPut("int64", started.freed, "int64", end, range)
         ; FSCTL_SET_ZERO_DATA
-        DllCall("DeviceIoControl", "ptr", started.reader.Handle, "uint", 0x980C8, "ptr", range, "uint", 16, "ptr", 0, "uint", 0, "uint*", 0, "ptr", 0)
-        started.freed := end
+        if DllCall("DeviceIoControl", "ptr", started.reader.Handle, "uint", 0x980C8, "ptr", range, "uint", 16, "ptr", 0, "uint", 0, "uint*", 0, "ptr", 0)
+            started.freed := end
     }
 
-    ; Closes the file, or keeps trimming it while a background process the
-    ; program left behind still has it (then it isn't marked for deletion yet).
-    static _Release(started) {
-        info := Buffer(24, 0) ; FILE_STANDARD_INFO; DeletePending is at 20
-        if (!DllCall("GetFileInformationByHandleEx", "ptr", started.reader.Handle, "int", 1, "ptr", info, "uint", info.Size)
-            || NumGet(info, 20, "UChar"))
-            return started.reader.Close()
+    ; Trims the file until the run is done and no background process the
+    ; program left behind has it open, then closes it.
+    static _Tend(started) {
+        if (started.done && ProgramOutput._Info(started).deleting) {
+            SetTimer(started.timer, 0)
+            started.reader.Close()
+            started.timer := ""
+            return
+        }
         ProgramOutput._Trim(started)
-        SetTimer(() => ProgramOutput._Release(started), -1000)
+    }
+
+    ; The file's size on disk, and whether everyone else has closed it (then
+    ; Windows has marked it for deletion).
+    static _Info(started) {
+        info := Buffer(24, 0) ; FILE_STANDARD_INFO
+        if !DllCall("GetFileInformationByHandleEx", "ptr", started.reader.Handle, "int", 1, "ptr", info, "uint", info.Size)
+            return { allocated: 0, deleting: true }
+        return { allocated: NumGet(info, 0, "int64"), deleting: NumGet(info, 20, "UChar") != 0 }
     }
     ; mutate: on
 }

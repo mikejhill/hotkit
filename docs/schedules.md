@@ -123,7 +123,9 @@ A few things have no output to keep:
 - `run`, which doesn't wait for the program;
 - a program that writes to its own log file instead of printing;
 - what Windows can't start directly, such as a document or a program that asks
-  for administrator rights. The log then says the output wasn't captured.
+  for administrator rights, and any program when the temp folder is on a drive
+  without sparse files, such as exFAT. The log then says the output wasn't
+  captured.
 
 Only schedules capture output; `run.wait` from a key or the tray doesn't.
 

@@ -841,7 +841,7 @@ class Schedules {
     ; Pure: the log entry for a program's output, its lines indented under it.
     static OutputText(r) {
         if !r.captured
-            return "Output not captured: Windows had to open this another way."
+            return "Output not captured: Windows couldn't start this directly, or the temp folder's drive can't hold it."
         if (r.output = "")
             return "No output."
         return (r.cut ? "Output (only the end is kept):" : "Output:") "`n    " StrReplace(r.output, "`n", "`n    ")

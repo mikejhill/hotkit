@@ -35,6 +35,7 @@ class ProgramOutput_Tests {
         Assert.True(ProgramOutput_Tests.IsUtf16(0xFF, 0xFE, 0x2D, 0x4E), "mark")
         Assert.True(ProgramOutput_Tests.IsUtf16(0x61, 0, 0x62, 0), "Latin letters")
         Assert.True(ProgramOutput_Tests.IsUtf16(0x2D, 0x4E, 0x87, 0x65, 0x0D, 0, 0x0A, 0), "only the line end has zeros")
+        Assert.True(ProgramOutput_Tests.IsUtf16(0, 0x4E, 0, 0x4E, 0, 0x4E, 0x0A, 0), "zeros in low bytes too")
         Assert.False(ProgramOutput_Tests.IsUtf16(0x61, 0x62, 0x63, 0x64))
         Assert.False(ProgramOutput_Tests.IsUtf16(0, 0x61, 0, 0x62))
         Assert.False(ProgramOutput_Tests.IsUtf16())
@@ -100,7 +101,15 @@ class ProgramOutput_Tests {
         Assert.Equal(fits, ProgramOutput.Tail("before`n" fits).text, "a whole first line is kept")
         r := ProgramOutput.Tail(line line)
         Assert.Equal(ProgramOutput.MaxChars, StrLen(r.text), "one long line keeps its end")
-        Assert.Equal("whole", ProgramOutput.Tail("rest of a line`nwhole", true).text, "already cut")
+        r := ProgramOutput.Tail("first`nlast", true)
+        Assert.Equal("first`nlast", r.text, "already starts at a line")
+        Assert.True(r.cut)
+    }
+
+    static Test_FromLineStart() {
+        Assert.Equal("whole", ProgramOutput.FromLineStart("rest of a line`nwhole"))
+        Assert.Equal("20%`rdone", ProgramOutput.FromLineStart("0%`r20%`rdone"))
+        Assert.Equal("only", ProgramOutput.FromLineStart("only"))
     }
 
     static Test_RunCapturesBothStreamsAndTheExitCode() {
@@ -129,16 +138,43 @@ class ProgramOutput_Tests {
         Assert.Equal(Chr(0x4E2D) Chr(0x6587), r.output)
     }
 
-    static Test_RunFreesOutputItWontKeep() {
+    static Test_TrimFreesDiskSpace() {
         saved := ProgramOutput.TrimBytes
         ProgramOutput.TrimBytes := 1048576
         try {
-            r := ProgramOutput.Run("powershell.exe -NoProfile -Command `"$s = 'y' * 1000000; 1..8 | % { $s; Start-Sleep -Milliseconds 60 }; 'end'`"", "Hide")
+            started := ProgramOutput._Start("powershell.exe -NoProfile -Command `"$s = 'y' * 1000000; 1..12 | % { $s }`"", 0, "")
+            DllCall("WaitForSingleObject", "ptr", started.process, "uint", 20000)
+            DllCall("CloseHandle", "ptr", started.process)
+            size := started.reader.Length
+            ProgramOutput._Trim(started)
+            allocated := ProgramOutput._Info(started).allocated
+            started.done := true
+            ProgramOutput._Tend(started)
         } finally {
             ProgramOutput.TrimBytes := saved
         }
+        Assert.True(size > 12000000, "wrote " size)
+        Assert.True(allocated < 3 * 1048576, "still uses " allocated)
+        Assert.Equal("", started.timer, "closed")
+    }
+
+    static Test_RunKeepsALineAfterProgressStates() {
+        r := ProgramOutput.Run("powershell.exe -NoProfile -Command `"[Console]::Out.Write(('1%' + [char]13) * 12000 + 'FAIL' + [char]10 + 'done')`"", "Hide")
+        Assert.Equal("FAIL`ndone", r.output)
         Assert.True(r.cut)
-        Assert.Equal("end", r.output)
+    }
+
+    static Test_InWorkingDir() {
+        system := A_WinDir "\System32"
+        Assert.Equal('"' system '\.\cmd.exe" /c x', ProgramOutput.InWorkingDir(".\cmd.exe /c x", system))
+        Assert.Equal('"' system '\cmd.exe" /c x', ProgramOutput.InWorkingDir('"cmd" /c x', system "\"))
+        Assert.Equal("", ProgramOutput.InWorkingDir("cmd.exe", ""))
+        Assert.Equal("", ProgramOutput.InWorkingDir(system "\cmd.exe", system))
+        Assert.Equal("", ProgramOutput.InWorkingDir("*RunAs cmd.exe", system))
+        Assert.Equal("", ProgramOutput.InWorkingDir("no-such-program", system))
+        r := ProgramOutput.Run(".\cmd.exe /c echo hi", "Hide", system)
+        Assert.True(r.captured)
+        Assert.Equal("hi", r.output)
     }
 
     static Test_RunWaitActionOffersCapture() {
