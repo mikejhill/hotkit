@@ -14,6 +14,7 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\..\..\src\Lib\Debugger.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\Toast.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\JSON.ahk
+#Include %A_ScriptDir%\..\..\src\Lib\ProgramOutput.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\HotkeyText.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\AppUtil.ahk
 #Include %A_ScriptDir%\..\..\src\Lib\Cron.ahk
@@ -53,6 +54,7 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\Plugins.Test.ahk
 #Include %A_ScriptDir%\Placement.Test.ahk
 #Include %A_ScriptDir%\Power.Test.ahk
+#Include %A_ScriptDir%\ProgramOutput.Test.ahk
 #Include %A_ScriptDir%\ScheduleManager.Test.ahk
 #Include %A_ScriptDir%\Schedules.Test.ahk
 #Include %A_ScriptDir%\StatusLog.Test.ahk

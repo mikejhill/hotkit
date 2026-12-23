@@ -618,6 +618,14 @@ class JSON {
     }
 
     static _WriteString(s, parts) {
+        ; The usual escapes are fast built-in replacements, which matters for
+        ; long text; other control characters take the loop below.
+        if !RegExMatch(s, "[\x00-\x07\x0B\x0E-\x1F]") {
+            for pair in [["\", "\\"], ['"', '\"'], ["`n", "\n"], ["`r", "\r"], ["`t", "\t"], ["`b", "\b"], ["`f", "\f"]]
+                s := StrReplace(s, pair[1], pair[2])
+            parts.Push('"' s '"')
+            return
+        }
         ; Bulk-copy runs of safe characters, escape special ones inline.
         ptr := StrPtr(s)
         len := StrLen(s)

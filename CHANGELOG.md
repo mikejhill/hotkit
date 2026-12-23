@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Schedules keep what a `run.wait` program prints in the run's log, shown in the Schedules window: the last 100 lines, up to 8,000 characters, saved on this PC with the run history. This is on by default; `"captureOutput": false` on a schedule turns it off, for programs that print private text or that you use in their own window.
+
 ## [2.8.0] - 2026-12-19
 
 ### Added

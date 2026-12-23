@@ -23,7 +23,7 @@ class Schedules {
     static Events := ["startup", "reload", "exit", "lock", "unlock", "sleep", "resume", "idle", "active",
         "pluggedIn", "unplugged", "remoteConnect", "remoteDisconnect"]
     static Keys := ["name", "description", "action", "args", "actions", "continueOnError", "cron", "every", "on",
-        "delay", "idleAfter", "catchUp", "machines", "enabled", "allow"]
+        "delay", "idleAfter", "catchUp", "captureOutput", "machines", "enabled", "allow"]
     ; What a person may do to a schedule by hand (the Schedules window and the
     ; schedule.* actions). Each defaults to true; "allow": { "run": false }
     ; turns one off.
@@ -150,6 +150,8 @@ class Schedules {
                 description: MapGet(raw, "description", ""),
                 steps: steps,
                 continueOnError: Schedules._Bool(raw, "continueOnError"),
+                ; On unless turned off: run.wait's program output goes in the run's log.
+                captureOutput: !raw.Has("captureOutput") || Schedules._Bool(raw, "captureOutput"),
                 running: false,
                 crons: [],
                 next: [],
@@ -788,6 +790,8 @@ class Schedules {
                 ; thread and must still count as by hand).
                 if (step.action = "schedule.run" && step.args.Length = 1)
                     result := Schedules.RunNow(step.args[1], spec)
+                else if (spec.captureOutput && ActionRegistry.Get(step.action).HasOwnProp("capture"))
+                    result := Schedules._RunCaptured(spec, step)
                 else
                     result := ActionRegistry.Invoke(step.action, step.args)
                 ; run.wait returns the program's exit code instead of throwing.
@@ -824,6 +828,23 @@ class Schedules {
         spec.running := false
         Schedules._EndRun(spec, "ok")
         return failed
+    }
+
+    ; Runs a step that can hand over its program's output, logs the output,
+    ; and returns the exit code.
+    static _RunCaptured(spec, step) {
+        r := ActionRegistry.Get(step.action).capture.Call(step.args*)
+        Schedules._Log(spec, Schedules.OutputText(r))
+        return r.exitCode
+    }
+
+    ; Pure: the log entry for a program's output, its lines indented under it.
+    static OutputText(r) {
+        if !r.captured
+            return "Output not captured: Windows had to open this another way."
+        if (r.output = "")
+            return "No output."
+        return (r.cut ? "Output (only the end is kept):" : "Output:") "`n    " StrReplace(r.output, "`n", "`n    ")
     }
 
     static _Resume(spec, start, token := "", *) {
@@ -977,8 +998,9 @@ class Schedules {
         return step.action (step.args.Length ? " " JSON.Stringify(step.args) : "")
     }
 
-    ; What a step returned, worth logging: run.wait's exit code. Other
-    ; results aren't kept, since they may hold private output.
+    ; What a step returned, worth logging: run.wait's exit code (what the
+    ; program printed is logged separately; see captureOutput). Other results
+    ; aren't kept, since they may be private.
     static ResultText(step, result) {
         if (step.action = "run.wait" && result is Integer)
             return " (exit code " result ")"
@@ -1021,7 +1043,7 @@ class Schedules {
     ; A schedule's config as indented JSON, true and false shown as such.
     static ConfigText(raw, newline := "`n") => JSON.Stringify(Schedules._ForJson(raw, ""), { pretty: true, newline: newline })
 
-    static BoolKeys := ["continueOnError", "catchUp", "enabled", "allow.run", "allow.pause", "allow.cancel"]
+    static BoolKeys := ["continueOnError", "catchUp", "captureOutput", "enabled", "allow.run", "allow.pause", "allow.cancel"]
 
     static _ForJson(value, path) {
         if (value is Map) {
