@@ -18,8 +18,8 @@
 ;   qw.Toggle()
 ;
 ; Options (Map): modes, toolWindow, alwaysOnTop, claimExisting, multipleWindows,
-;   launchTimeoutSeconds, placement (a WindowPlacement spec), placeOn ("launch",
-;   "show", or "never").
+;   launchTimeoutSeconds, placement (a WindowPlacement spec; without one, the app
+;   or Windows places the window), placeOn ("launch", "show", or "never").
 ; Window state is stored in a window property so styles can be restored after a
 ; crash or reload (see Recover()).
 ;
@@ -36,9 +36,6 @@ class QuickWindow {
     static ClickThrough := 0x20
     static Visible := 0x10000000
 
-    ; Half the work area, centered on the mouse and kept on its monitor.
-    static DefaultPlacement() => Map("monitor", "mouse", "at", "mouse", "width", "50%", "height", "50%")
-
     __New(name, exeName, launchWindow, isTarget, options?) {
         options := IsSet(options) ? options : Map()
         this.name := name
@@ -51,8 +48,8 @@ class QuickWindow {
         this.claimExisting := options.Get("claimExisting", false)
         this.multipleWindows := options.Get("multipleWindows", false)
         this.launchTimeoutSeconds := options.Get("launchTimeoutSeconds", 10)
-        this.placement := options.Get("placement", QuickWindow.DefaultPlacement())
-        this.placeOn := options.Get("placeOn", "launch")
+        this.placement := options.Get("placement", "")
+        this.placeOn := this.placement is Map ? options.Get("placeOn", "launch") : "never"
         this.modeIndex := 1
         this.windows := []
         this.currentIndex := 0

@@ -181,8 +181,9 @@ are shown read-only.
 
 ## Quick Windows
 
-Quick windows use the same placement for windows they open. See
-[Quick Windows](configuration.md#quick-windows): `placement` and `placeOn`.
+Quick windows open where the app or Windows puts them. Give one a `placement`
+to choose the size and position yourself, such as at the cursor, and `placeOn`
+to choose when it applies. See [Quick Windows](configuration.md#quick-windows).
 
 ## Edge Cases
 

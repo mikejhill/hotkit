@@ -17,7 +17,7 @@
 ;       "claimExisting": true,                // adopt windows that were already open
 ;       "multipleWindows": true,              // allow quickWindow.create for extra windows
 ;       "launchTimeoutSeconds": 10,
-;       "placement": { "monitor": "mouse", "at": "mouse", "width": "50%", "height": "50%" },
+;       "placement": { "at": "mouse", "width": "50%", "height": "50%" },  // optional
 ;       "placeOn": "launch"                   // "launch", "show", or "never"
 ;     }
 ;   }
@@ -85,15 +85,14 @@ class QuickWindowsModule {
         return QuickWindow(name, exe, launcher, isTarget, options)
     }
 
-    ; Pure: the quick window's placement spec. Fields left out come from the
-    ; default (half the work area at the mouse); a monitor, position, snap, or
-    ; grid drops the default mouse position, and snap or grid the default size.
+    ; Pure: the quick window's placement spec, or "" to leave the window where the
+    ; app or Windows puts it. As in any placement, fields left out keep the
+    ; window's current value.
     static PlacementFor(def) {
         if def.Has("size")
             throw ValueError("`"size`" was removed; use `"placement`": { `"width`": `"40%`", `"height`": `"50%`" } instead.")
-        spec := QuickWindow.DefaultPlacement()
         if !def.Has("placement")
-            return spec
+            return ""
         p := def["placement"]
         if !(p is Map)
             throw ValueError("placement must be an object.")
@@ -101,16 +100,7 @@ class QuickWindowsModule {
         ; on release; a one-time placement flag would fight that.
         if p.Has("alwaysOnTop")
             throw ValueError("use the quick window's `"alwaysOnTop`" instead of placement.alwaysOnTop.")
-        positioned := false
-        for f in ["monitor", "at", "x", "y", "snap", "grid"] {
-            if p.Has(f)
-                positioned := true
-        }
-        if positioned
-            spec.Delete("monitor"), spec.Delete("at")
-        if (p.Has("snap") || p.Has("grid"))
-            spec.Delete("width"), spec.Delete("height")
-        return WindowPlacement.Validate(WindowPlacement.Merge(spec, p))
+        return WindowPlacement.Validate(WindowPlacement.Merge(p))
     }
 
     ; Pure: substitutes the current mode into the launch command.
