@@ -117,10 +117,9 @@ class Placement_Tests {
         }
     }
 
-    static Test_QuickWindowDefaultPlacementFollowsMouse() {
-        spec := QuickWindowsModule.PlacementFor(Map())
-        Assert.Equal("mouse", spec["at"])
-        Assert.Equal("50%", spec["width"])
+    static Test_QuickWindowIsNotPlacedByDefault() {
+        Assert.Equal("", QuickWindowsModule.PlacementFor(Map()))
+        Assert.Equal("", QuickWindowsModule.PlacementFor(Map("placeOn", "launch")))
     }
 
     static Test_QuickWindowSizeIsRemoved() {
@@ -128,16 +127,16 @@ class Placement_Tests {
         Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "alwaysOnTop": true } }').data), "quick window's")
     }
 
-    static Test_QuickWindowPlacementFillsDefaults() {
+    static Test_QuickWindowPlacementKeepsOnlyGivenFields() {
         spec := QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "width": "30%" } }').data)
         Assert.Equal("30%", spec["width"])
-        Assert.Equal("mouse", spec["at"])
+        Assert.Equal(1, spec.Count)
         spec := QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "monitor": 2, "snap": "right" } }').data)
-        Assert.False(spec.Has("at"))
-        Assert.False(spec.Has("width"))
         Assert.Equal(2, spec["monitor"])
+        Assert.Equal("right", spec["snap"])
+        Assert.Equal(2, spec.Count)
         spec := QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "at": "center" } }').data)
-        Assert.False(spec.Has("monitor"))
+        Assert.Equal(1, spec.Count)
         Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": { "snap": "x" } }').data), "snap")
         Assert.Throws(() => QuickWindowsModule.PlacementFor(Config.FromText('{ "placement": 1 }').data), "must be an object")
     }

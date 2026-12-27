@@ -451,7 +451,7 @@
           },
           "placement": {
             "$ref": "#/$defs/placement",
-            "description": "Where new windows go. Default: half the work area, centered on the mouse."
+            "description": "Where Hotkit puts the window. Without it, the app or Windows chooses the size and position; fields left out keep the window's own. To open at the cursor, set at to mouse."
           },
           "placeOn": {
             "enum": [
@@ -459,7 +459,7 @@
               "show",
               "never"
             ],
-            "description": "When to apply placement: to windows it opens (default), every time it is shown, or never."
+            "description": "When to apply placement: to windows it opens (default), every time it is shown, or never. Has no effect without placement."
           },
           "modes": {
             "type": "array",

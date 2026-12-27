@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-27
+
+### Changed
+- **Breaking:** quick windows without a `placement` now open where the app or Windows puts them, instead of at half the work area centered on the mouse. For the old behavior, add `"placement": { "at": "mouse", "width": "50%", "height": "50%" }`.
+- **Breaking:** fields left out of a quick window's `placement` now keep the window's own size or position, as in every other placement, instead of being filled in from the old default.
+
 ## [2.9.0] - 2026-12-23
 
 ### Added

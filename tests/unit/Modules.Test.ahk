@@ -451,6 +451,14 @@ class Modules_Tests {
             FocusHistory._ignoreUntil := 0
         }
     }
+
+    static Test_QuickWindowIsPlacedOnlyWithAPlacement() {
+        placement := Map("at", "mouse")
+        Assert.Equal("never", QuickWindowOptionsStub(Map()).placeOn)
+        Assert.Equal("never", QuickWindowOptionsStub(Map("placement", "", "placeOn", "show")).placeOn)
+        Assert.Equal("launch", QuickWindowOptionsStub(Map("placement", placement)).placeOn)
+        Assert.Equal("show", QuickWindowOptionsStub(Map("placement", placement, "placeOn", "show")).placeOn)
+    }
 }
 TestRunner.Add(Modules_Tests)
 
@@ -481,6 +489,12 @@ class QuickWindowClaimStub extends QuickWindow {
         this.currentIndex := this.windows.Length
         return this.currentIndex
     }
+}
+
+; A quick window that only reads its options and touches no windows.
+class QuickWindowOptionsStub extends QuickWindow {
+    __New(options) => super.__New("Options", "stub.exe", (*) => 0, (*) => false, options)
+    Recover() => 0
 }
 
 ; A quick window whose restore fails on its first window operation.
