@@ -2,9 +2,12 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    cooldown:
-      default-days: 7
     schedule:
-      interval: monthly
+      interval: weekly
     commit-message:
       prefix: chore
+    groups:
+      actions:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
