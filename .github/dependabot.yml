@@ -6,8 +6,10 @@ updates:
       interval: weekly
     commit-message:
       prefix: chore
+    # Major updates get their own PRs, so that one does not hold up the others.
     groups:
       actions:
         patterns: ["*"]
+        update-types: [minor, patch]
     cooldown:
       default-days: 7
