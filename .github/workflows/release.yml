@@ -5,7 +5,9 @@ name: Release
 # commit that leaves App.Version unchanged is a no-op. See RELEASING.md.
 
 on:
-  workflow_run:
+  # Runs only after a push to this repository's own main passed CI (see the job's
+  # condition), so it never checks out code from a fork or a pull request.
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- see above
     workflows: [CI]
     types: [completed]
     branches: [main]
@@ -31,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
