@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-30
+
 ### Changed
 - The Schedules window shows a run as it happens: the step it is on, what a `run.wait` program has printed so far, and a duration that counts up. Before, nothing changed between the start and end of a step.
 
