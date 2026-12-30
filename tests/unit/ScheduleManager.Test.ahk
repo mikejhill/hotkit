@@ -725,6 +725,16 @@ class ScheduleManager_Tests {
         Assert.Equal(0, ScheduleManager.MovedTo("xxab", "ab", 2, 2), "moved earlier")
     }
 
+    static Test_LinesAt() {
+        text := "a`r`nbb`r`nc"
+        at := (first, count) => (r := ScheduleManager.LinesAt(text, first, count), r.from ":" r.text)
+        Assert.Equal("0:a", at(0, 1))
+        Assert.Equal("3:bb", at(1, 1))
+        Assert.Equal("3:bb`r`nc", at(1, 3))
+        Assert.Equal("7:c", at(2, 1))
+        Assert.Equal("0:", at(3, 1))
+    }
+
     static Test_RunTextSplitsProgramOutput() {
         rec := { trigger: "cron", start: "20261214070000", end: "20261214070004", result: "ok", count: 1,
             failures: 0, log: ["07:00:04  Output:`n    one`n    two"] }

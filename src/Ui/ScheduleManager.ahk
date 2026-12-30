@@ -268,6 +268,16 @@ class ScheduleManager {
         return (after - 1 - expected < expected - before + 1 ? after : before) - 1
     }
 
+    ; count lines of text from line first (0-based): { from, text }, with from
+    ; the 0-based offset where they start.
+    static LinesAt(text, first, count) {
+        start := first ? InStr(text, "`r`n", , , first) + 2 : 1
+        if (first && start = 2)
+            return { from: 0, text: "" }
+        end := InStr(text, "`r`n", , start, count)
+        return { from: start - 1, text: SubStr(text, start, (end ? end : StrLen(text) + 1) - start) }
+    }
+
     static _Lines(lines) {
         out := ""
         for line in lines
@@ -598,9 +608,10 @@ class ScheduleManager {
                 SendMessage(0xB6, 0, scroll = "end" ? 0x7FFFFFFF : -0x7FFFFFFF, ctl) ; EM_LINESCROLL
             return
         }
+        across := scroll = "top" || scroll = "end" ? 0 : ScheduleManager._ScrollInfo(ctl, 0).pos
         if (scroll = "follow")
             scroll := ScheduleManager._AtEnd(ctl) ? "end" : "keep"
-        first := SendMessage(0xCE, 0, 0, ctl) ; EM_GETFIRSTVISIBLELINE
+        first := SendMessage(0xCE, 0, 0, ctl) ; EM_GETFIRSTVISIBLELINE (0-based)
         from := Buffer(4, 0), to := Buffer(4, 0)
         SendMessage(0xB0, from.Ptr, to.Ptr, ctl) ; EM_GETSEL
         selFrom := NumGet(from, "uint"), selTo := NumGet(to, "uint")
@@ -615,17 +626,37 @@ class ScheduleManager {
         if (scroll = "end")
             SendMessage(0xB6, 0, 0x7FFFFFFF, ctl)
         else if (scroll = "keep" && first)
-            SendMessage(0xB6, 0, first, ctl)
+            SendMessage(0xB6, 0, ScheduleManager._LineNow(ctl, old, text, first), ctl)
+        if across
+            SendMessage(0x114, 4 | across << 16, 0, ctl) ; WM_HSCROLL, SB_THUMBPOSITION
         ctl.Opt("+Redraw")
+    }
+
+    ; The line (0-based) in text of what was line first of old: a long output
+    ; loses its oldest lines as it grows. The same number when it's gone.
+    static _LineNow(ctl, old, text, first) {
+        for count in [3, 1] {
+            chunk := ScheduleManager.LinesAt(old, first, count)
+            pos := chunk.text = "" ? -1 : ScheduleManager.MovedTo(old, text, chunk.from, StrLen(chunk.text))
+            if (pos >= 0)
+                return SendMessage(0xC9, pos, 0, ctl) ; EM_LINEFROMCHAR
+        }
+        return first
     }
 
     ; Whether the box's last line is in view.
     static _AtEnd(ctl) {
+        info := ScheduleManager._ScrollInfo(ctl, 1)
+        return info.pos + info.page > info.max
+    }
+
+    ; bar: 0 across, 1 down.
+    static _ScrollInfo(ctl, bar) {
         info := Buffer(28, 0) ; SCROLLINFO
         NumPut("uint", info.Size, "uint", 0x17, info) ; SIF_ALL
-        if !DllCall("GetScrollInfo", "ptr", ctl.Hwnd, "int", 1, "ptr", info) ; SB_VERT
-            return true
-        return NumGet(info, 20, "int") + NumGet(info, 16, "uint") > NumGet(info, 12, "int")
+        if !DllCall("GetScrollInfo", "ptr", ctl.Hwnd, "int", bar, "ptr", info)
+            return { pos: 0, page: 1, max: 0 }
+        return { pos: NumGet(info, 20, "int"), page: NumGet(info, 16, "uint"), max: NumGet(info, 12, "int") }
     }
 
     static _Do(what) {
