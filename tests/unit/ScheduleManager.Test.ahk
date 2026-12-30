@@ -710,6 +710,21 @@ class ScheduleManager_Tests {
         Assert.Contains(text, "07:00:04  Finished.")
     }
 
+    static Test_MovedToFindsTheSelectionAgain() {
+        nl := "`r`n"
+        old := "Result: Running" nl nl "aa" nl "bb" nl "aa"
+        Assert.Equal(19, ScheduleManager.MovedTo(old, old nl "cc", 19, 2), "text added after it")
+        Assert.Equal(27, ScheduleManager.MovedTo(old, old, 27, 2), "the second of two alike")
+        ended := "Result: OK" nl "Ended: 1" nl nl "aa" nl "bb" nl "aa"
+        Assert.Equal(24, ScheduleManager.MovedTo(old, ended, 19, 2), "a longer header")
+        Assert.Equal(28, ScheduleManager.MovedTo(old, ended, 23, 2))
+        Assert.Equal(32, ScheduleManager.MovedTo(old, ended, 27, 2))
+        Assert.Equal(0, ScheduleManager.MovedTo(old, ended, 0, 7), "in the header")
+        Assert.Equal(-1, ScheduleManager.MovedTo(old, "x" nl nl "y", 23, 2), "gone")
+        Assert.Equal(2, ScheduleManager.MovedTo("ab", "xxab", 0, 2), "moved later")
+        Assert.Equal(0, ScheduleManager.MovedTo("xxab", "ab", 2, 2), "moved earlier")
+    }
+
     static Test_RunTextSplitsProgramOutput() {
         rec := { trigger: "cron", start: "20261214070000", end: "20261214070004", result: "ok", count: 1,
             failures: 0, log: ["07:00:04  Output:`n    one`n    two"] }

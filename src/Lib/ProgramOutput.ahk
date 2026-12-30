@@ -43,9 +43,13 @@ class ProgramOutput {
         code := 0
         DllCall("GetExitCodeProcess", "ptr", started.process, "int*", &code)
         DllCall("CloseHandle", "ptr", started.process)
-        kept := ProgramOutput._Read(started)
-        started.done := true
-        ProgramOutput._Tend(started)
+        try {
+            kept := ProgramOutput._Read(started)
+        } finally {
+            ; Even when reading fails, so the timer and file are let go.
+            started.done := true
+            ProgramOutput._Tend(started)
+        }
         return { exitCode: code, output: kept.text, captured: true, cut: kept.cut }
     }
 

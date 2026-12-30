@@ -252,6 +252,22 @@ class ScheduleManager {
         return ScheduleManager._Lines(lines)
     }
 
+    ; Where the part of old at offset from (0-based) is in text: the same words
+    ; nearest to where they'd be if only the header, up to the first blank
+    ; line, changed length. -1 when they're gone.
+    static MovedTo(old, text, from, length) {
+        part := SubStr(old, from + 1, length)
+        blank := "`r`n`r`n"
+        header := InStr(old, blank)
+        expected := from + (header && from >= header ? InStr(text, blank) - header : 0)
+        expected := Max(0, expected)
+        after := InStr(text, part, true, expected + 1)
+        before := InStr(SubStr(text, 1, expected + length), part, true, -1)
+        if (!after || !before)
+            return Max(after, before) - 1
+        return (after - 1 - expected < expected - before + 1 ? after : before) - 1
+    }
+
     static _Lines(lines) {
         out := ""
         for line in lines
@@ -572,7 +588,8 @@ class ScheduleManager {
 
     ; Sets a read-only box's text only when it changed. scroll: "keep" the
     ; position, "follow" the end if it was in view (else keep), or go to the
-    ; "top" or "end". Selected text stays selected while it's unchanged.
+    ; "top" or "end". Selected text stays selected while
+    ; it is still there.
     static _SetText(ctl, text, scroll := "keep") {
         ; ctl.Value has `n line ends where text has `r`n, so it can't be compared.
         old := ctl.HasOwnProp("shownText") ? ctl.shownText : ""
@@ -590,8 +607,11 @@ class ScheduleManager {
         ctl.Opt("-Redraw")
         ctl.Value := text
         ctl.shownText := text
-        if (scroll != "top" && selTo > selFrom && SubStr(text, 1, selTo) == SubStr(old, 1, selTo))
-            SendMessage(0xB1, selFrom, selTo, ctl) ; EM_SETSEL
+        if (scroll != "top" && selTo > selFrom) {
+            pos := ScheduleManager.MovedTo(old, text, selFrom, selTo - selFrom)
+            if (pos >= 0)
+                SendMessage(0xB1, pos, pos + selTo - selFrom, ctl) ; EM_SETSEL
+        }
         if (scroll = "end")
             SendMessage(0xB6, 0, 0x7FFFFFFF, ctl)
         else if (scroll = "keep" && first)
