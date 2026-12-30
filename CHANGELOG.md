@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-30
+
+### Changed
+- The Schedules window shows a run as it happens: the step it is on, what a `run.wait` program has printed so far, and a duration that counts up. Before, nothing changed between the start and end of a step.
+
+### Fixed
+- The Schedules window switches to a new run when it starts, instead of staying on the log of the run before it. It stays on an older run you selected.
+- The Schedules window could fall up to five seconds behind when a schedule started while the window was redrawing.
+- The run log in the Schedules window follows its end as it grows, and keeps its position and selected text when you scroll up.
+
 ## [3.0.0] - 2026-12-27
 
 ### Changed

@@ -491,15 +491,27 @@ class ScheduleHistory_Tests {
         Assert.Equal("", Schedules.ResultText({ action: "x" }, "private output"), "other results aren't kept")
     }
 
-    ; Registers a fake run.wait whose capture returns r, and runs one step of it.
-    static RunCaptured(r, extra := "") {
+    ; Registers a fake run.wait whose capture returns r, and runs one step of
+    ; it. printed, when given, is reported as output so far first; the live
+    ; text then goes in calls.
+    static RunCaptured(r, extra := "", printed := "") {
         calls := []
         info := ActionRegistry.Register("run.wait", (args*) => (calls.Push("plain"), 0))
-        info.capture := (args*) => (calls.Push("capture " args[1]), r)
+        info.capture := Capture
         s := ScheduleHistory_Tests.Add('{ "name": "p", "on": "lock", "action": "run.wait", "args": ["tool"]' extra ' }')
         Schedules.Run(s, "manual", false)
         ActionRegistry.Unregister("run.wait")
         return calls
+
+        Capture(onOutput, command) {
+            calls.Push("capture " command)
+            if IsObject(printed) {
+                calls.Push(SubStr(Schedules.LiveText(s.run), 11))
+                onOutput(printed)
+                calls.Push(SubStr(Schedules.LiveText(s.run), 11))
+            }
+            return r
+        }
     }
 
     static LogText(name) {
@@ -521,6 +533,27 @@ class ScheduleHistory_Tests {
         Assert.Contains(ScheduleHistory_Tests.LogText("p"), "Output:`n    bad`nFailed: run.wait")
         Assert.Equal("failed", ScheduleHistory_Tests.Last("p").result)
         Assert.Equal(["run.wait: the command exited with code 2."], ScheduleHistory_Tests.Errors)
+    }
+
+    static Test_LiveTextShowsOutputSoFar() {
+        changes := []
+        Schedules.OnChange := () => changes.Push(1)
+        calls := ScheduleHistory_Tests.RunCaptured({ exitCode: 0, output: "one`ntwo", captured: true, cut: false }, "",
+            { output: "one", cut: false, ended: false })
+        Schedules.OnChange := ""
+        Assert.Equal(["capture tool", "Running: run.wait", "Running: run.wait`nOutput:`n    one"], calls)
+        Assert.True(changes.Length >= 6, "each change is announced")
+        Assert.Equal("", Schedules.LiveText(ScheduleHistory_Tests.Last("p")), "nothing is left once the run ends")
+        Assert.Equal(0, Schedules._live.Count)
+        Assert.False(InStr(ScheduleHistory_Tests.LogText("p"), "Running"), "live text isn't kept in the log")
+    }
+
+    static Test_LiveOutputText() {
+        step := { action: "run.wait" }
+        Assert.Equal("Running: run.wait", Schedules.LiveOutputText(step, { output: "", cut: false, ended: false }))
+        Assert.Equal("Running: run.wait`nOutput (only the end is kept):`n    x",
+            Schedules.LiveOutputText(step, { output: "x", cut: true, ended: false }))
+        Assert.Contains(Schedules.LiveOutputText(step, { output: "", cut: false, ended: true }), "Ended: run.wait.")
     }
 
     static Test_CaptureOutputCanBeTurnedOff() {
@@ -596,7 +629,27 @@ class ScheduleManager_Tests {
         Assert.Equal("OK", ScheduleManager.ResultLabel(rec))
         Assert.Equal("1m 30s", ScheduleManager.RunDuration(rec))
         Assert.Equal("Interrupted", ScheduleManager.ResultLabel({ result: "interrupted", count: 1 }))
-        Assert.Equal("", ScheduleManager.RunDuration({ result: "running", start: "20261214070000", end: "" }))
+        running := { result: "running", start: "20261214070000", end: "" }
+        Assert.Equal("", ScheduleManager.RunDuration(running))
+        Assert.Equal("12s", ScheduleManager.RunDuration(running, "20261214070012"), "a running one counts up")
+        Assert.Equal("1m 30s", ScheduleManager.RunDuration(rec, "20261214080000"), "an ended one doesn't")
+        Assert.Equal("", ScheduleManager.RunDuration({ result: "interrupted", start: "20261214070000", end: "" }, "20261214080000"))
+    }
+
+    static Test_RunRowFollowsNewRuns() {
+        a := { result: "ok" }, b := { result: "ok" }, c := { result: "running" }, skip := { result: "skipped" }
+        Assert.Equal(0, ScheduleManager.RunRow([], "", ""))
+        Assert.Equal(1, ScheduleManager.RunRow([b, a], "", ""), "the newest one at first")
+        Assert.Equal(2, ScheduleManager.RunRow([skip, c, a], "", ""), "or the one that is running")
+        Assert.Equal(1, ScheduleManager.RunRow([c, b, a], b, b), "a new run takes over from the newest")
+        Assert.Equal(3, ScheduleManager.RunRow([c, b, a], a, b), "but not from an older one that was picked")
+        Assert.Equal(2, ScheduleManager.RunRow([skip, c, b], c, c), "a skip doesn't take over")
+        Assert.Equal(1, ScheduleManager.RunRow([c, skip, b], skip, b), "a new run takes over from a skip")
+        Assert.Equal(1, ScheduleManager.RunRow([skip, b], skip, b), "a skip that was picked stays")
+        Assert.Equal(1, ScheduleManager.RunRow([c, skip], skip, ""), "the first run takes over from a skip")
+        Assert.Equal(1, ScheduleManager.RunRow([c, b], a, a), "a run that is gone gives way to the newest")
+        Assert.True(ScheduleManager.NewestRun([skip, b, a]) = b)
+        Assert.Equal("", ScheduleManager.NewestRun([skip]))
     }
 
     static Test_LastRunAndAllowText() {
@@ -657,10 +710,36 @@ class ScheduleManager_Tests {
         Assert.Contains(text, "07:00:04  Finished.")
     }
 
+    static Test_MovedToFindsTheSelectionAgain() {
+        nl := "`r`n"
+        old := "Result: Running" nl nl "aa" nl "bb" nl "aa"
+        Assert.Equal(19, ScheduleManager.MovedTo(old, old nl "cc", 19, 2), "text added after it")
+        Assert.Equal(27, ScheduleManager.MovedTo(old, old, 27, 2), "the second of two alike")
+        ended := "Result: OK" nl "Ended: 1" nl nl "aa" nl "bb" nl "aa"
+        Assert.Equal(24, ScheduleManager.MovedTo(old, ended, 19, 2), "a longer header")
+        Assert.Equal(28, ScheduleManager.MovedTo(old, ended, 23, 2))
+        Assert.Equal(32, ScheduleManager.MovedTo(old, ended, 27, 2))
+        Assert.Equal(0, ScheduleManager.MovedTo(old, ended, 0, 7), "in the header")
+        Assert.Equal(-1, ScheduleManager.MovedTo(old, "x" nl nl "y", 23, 2), "gone")
+        Assert.Equal(2, ScheduleManager.MovedTo("ab", "xxab", 0, 2), "moved later")
+        Assert.Equal(0, ScheduleManager.MovedTo("xxab", "ab", 2, 2), "moved earlier")
+    }
+
+    static Test_LinesAt() {
+        text := "a`r`nbb`r`nc"
+        at := (first, count) => (r := ScheduleManager.LinesAt(text, first, count), r.from ":" r.text)
+        Assert.Equal("0:a", at(0, 1))
+        Assert.Equal("3:bb", at(1, 1))
+        Assert.Equal("3:bb`r`nc", at(1, 3))
+        Assert.Equal("7:c", at(2, 1))
+        Assert.Equal("0:", at(3, 1))
+    }
+
     static Test_RunTextSplitsProgramOutput() {
         rec := { trigger: "cron", start: "20261214070000", end: "20261214070004", result: "ok", count: 1,
             failures: 0, log: ["07:00:04  Output:`n    one`n    two"] }
         Assert.Contains(ScheduleManager.RunText(rec), "Output:`r`n    one`r`n    two")
+        Assert.Contains(ScheduleManager.RunText(rec, "07:00:05  Running: x`nOutput:"), "two`r`n07:00:05  Running: x`r`nOutput:")
     }
 
     static Test_DetailsShowCaptureOutputForPrograms() {

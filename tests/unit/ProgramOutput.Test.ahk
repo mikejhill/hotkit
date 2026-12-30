@@ -177,10 +177,30 @@ class ProgramOutput_Tests {
         Assert.Equal("hi", r.output)
     }
 
+    ; Prints "first", then "second" about two seconds later.
+    static SlowCommand := A_ComSpec ' /c "echo first& ping -n 3 127.0.0.1 >nul& echo second"'
+
+    static Test_RunReportsOutputWhileTheProgramRuns() {
+        seen := []
+        r := ProgramOutput.Run(ProgramOutput_Tests.SlowCommand, "Hide", , (so) => seen.Push(so.output "|" so.ended))
+        Assert.Equal("first`nsecond", r.output)
+        Assert.True(seen.Length >= 1, "output is reported before the program ends")
+        Assert.Contains(seen[seen.Length = 1 ? 1 : seen[1] = "|0" ? 2 : 1], "first|0")
+    }
+
+    ; A newer thread that waits holds up Run, not the reports.
+    static Test_RunReportsWhileANewerThreadHoldsItUp() {
+        seen := []
+        SetTimer(() => Sleep(4000), -300)
+        r := ProgramOutput.Run(ProgramOutput_Tests.SlowCommand, "Hide", , (so) => seen.Push(so.output "|" so.ended))
+        Assert.Equal("first`nsecond", r.output)
+        Assert.Equal("first`nsecond|1", seen[seen.Length])
+    }
+
     static Test_RunWaitActionOffersCapture() {
         AppsModule.Register(Config.FromText("{}"))
         info := ActionRegistry.Get("run.wait")
-        r := info.capture.Call("%ComSpec% /c cd", "Hide", "%WINDIR%")
+        r := info.capture.Call("", "%ComSpec% /c cd", "Hide", "%WINDIR%")
         for item in ActionRegistry.List() {
             if (item.module = AppsModule.Name)
                 ActionRegistry.Unregister(item.id)

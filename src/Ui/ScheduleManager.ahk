@@ -14,10 +14,17 @@ class ScheduleManager {
     static Gui := ""
     static Title := "Hotkit Schedules"
     static RefreshMs := 5000
+    ; While a schedule is running, so its duration counts up.
+    static BusyRefreshMs := 1000
     static _entries := []
     static _runs := []
     static _selected := ""
     static _shownRun := ""
+    ; The newest run (not a skip) when the runs were last drawn, and the run
+    ; whose log is in the log pane.
+    static _newestRun := ""
+    static _loggedRun := ""
+    static _pending := false
     static _message := ""
     static _messageUntil := 0
     static _timerFn := (*) => ScheduleManager.Refresh()
@@ -87,11 +94,46 @@ class ScheduleManager {
         return rec.result
     }
 
-    ; "4s", "1m 30s"; "" while the run hasn't ended.
-    static RunDuration(rec) {
-        if (rec.end = "" || rec.result = "skipped")
+    ; "4s", "1m 30s". For a run that hasn't ended, the time so far when now is
+    ; given, otherwise "".
+    static RunDuration(rec, now := "") {
+        end := ScheduleManager.IsActive(rec) ? now : rec.end
+        if (end = "" || rec.result = "skipped")
             return ""
-        return Schedules.DurationText(Max(0, DateDiff(rec.end, rec.start, "Seconds")) * 1000)
+        return Schedules.DurationText(Max(0, DateDiff(end, rec.start, "Seconds")) * 1000)
+    }
+
+    static IsActive(rec) => rec.result = "running" || rec.result = "waiting"
+
+    ; The newest run that isn't a skip, or "". runs is newest first.
+    static NewestRun(runs) {
+        for rec in runs {
+            if (rec.result != "skipped")
+                return rec
+        }
+        return ""
+    }
+
+    ; Which run to show (its row in runs, newest first; 0 for none). A new run
+    ; takes over from the one before it, but not from an older run someone
+    ; picked, and a skip never takes over. shown is the run shown now, and
+    ; newest is what NewestRun gave last time.
+    static RunRow(runs, shown, newest) {
+        shownRow := 0, newestRow := 0, latestRow := 0
+        latest := ScheduleManager.NewestRun(runs)
+        for row, rec in runs {
+            if (rec = shown)
+                shownRow := row
+            if (rec = newest)
+                newestRow := row
+            if (rec = latest)
+                latestRow := row
+        }
+        if !shownRow
+            return latestRow && ScheduleManager.IsActive(latest) ? latestRow : runs.Length ? 1 : 0
+        if (latest != newest && latestRow && latestRow < shownRow && (!newestRow || shownRow <= newestRow))
+            return latestRow
+        return shownRow
     }
 
     ; "Today 19:00 · OK" for the newest run, or "".
@@ -191,8 +233,9 @@ class ScheduleManager {
         return ScheduleManager._Lines(lines)
     }
 
-    ; Run log for the log pane: what it was, then its lines.
-    static RunText(rec) {
+    ; Run log for the log pane: what it was, then its lines, then what its
+    ; current step is doing (live).
+    static RunText(rec, live := "") {
         lines := [ "Started:  " FormatTime(rec.start, "yyyy-MM-dd HH:mm:ss"),
             "Trigger:  " rec.trigger,
             "Result:   " ScheduleManager.ResultLabel(rec) ]
@@ -204,7 +247,35 @@ class ScheduleManager {
         ; An entry with a program's output has several lines.
         for entry in rec.log
             lines.Push(StrReplace(entry, "`n", "`r`n"))
+        if (live != "")
+            lines.Push(StrReplace(live, "`n", "`r`n"))
         return ScheduleManager._Lines(lines)
+    }
+
+    ; Where the part of old at offset from (0-based) is in text: the same words
+    ; nearest to where they'd be if only the header, up to the first blank
+    ; line, changed length. -1 when they're gone.
+    static MovedTo(old, text, from, length) {
+        part := SubStr(old, from + 1, length)
+        blank := "`r`n`r`n"
+        header := InStr(old, blank)
+        expected := from + (header && from >= header ? InStr(text, blank) - header : 0)
+        expected := Max(0, expected)
+        after := InStr(text, part, true, expected + 1)
+        before := InStr(SubStr(text, 1, expected + length), part, true, -1)
+        if (!after || !before)
+            return Max(after, before) - 1
+        return (after - 1 - expected < expected - before + 1 ? after : before) - 1
+    }
+
+    ; count lines of text from line first (0-based): { from, text }, with from
+    ; the 0-based offset where they start.
+    static LinesAt(text, first, count) {
+        start := first ? InStr(text, "`r`n", , , first) + 2 : 1
+        if (first && start = 2)
+            return { from: 0, text: "" }
+        end := InStr(text, "`r`n", , start, count)
+        return { from: start - 1, text: SubStr(text, start, (end ? end : StrLen(text) + 1) - start) }
     }
 
     static _Lines(lines) {
@@ -234,12 +305,12 @@ class ScheduleManager {
         if !IsObject(ScheduleManager.Gui)
             ScheduleManager._Build()
         wasOpen := ScheduleManager.IsOpen()
-        ScheduleManager._FillList()
+        ScheduleManager._Uninterrupted(() => ScheduleManager._FillList())
         if !wasOpen
             ScheduleManager.Gui.Show("w1040 h700 Center")
         else
             WinActivate(ScheduleManager.Gui.Hwnd)
-        SetTimer(ScheduleManager._timerFn, ScheduleManager.RefreshMs)
+        ScheduleManager._ArmTimer()
         ScheduleManager.Gui["List"].Focus()
     }
 
@@ -249,18 +320,47 @@ class ScheduleManager {
             ScheduleManager.Gui.Hide()
     }
 
-    ; Schedules.OnChange: a run started, logged a step, or ended. Coalesced,
-    ; so a run of quick steps redraws once.
+    ; Schedules.OnChange: a run started, started or logged a step, printed
+    ; something, or ended. Coalesced, so a run of quick steps redraws once per
+    ; 100 ms; a change never puts off a redraw that is already due.
     static OnSchedulesChanged() {
-        if ScheduleManager.IsOpen()
-            SetTimer(ScheduleManager._pendingFn, -100)
+        if (ScheduleManager._pending || !ScheduleManager.IsOpen())
+            return
+        ScheduleManager._pending := true
+        SetTimer(ScheduleManager._pendingFn, -100)
     }
 
     static Refresh() {
+        ScheduleManager._Uninterrupted(() => ScheduleManager._Refresh())
+    }
+
+    static _Refresh() {
+        ScheduleManager._pending := false
         if !ScheduleManager.IsOpen()
             return SetTimer(ScheduleManager._timerFn, 0)
         ScheduleManager._UpdateRows()
         ScheduleManager._ShowSelected()
+        ScheduleManager._ArmTimer()
+    }
+
+    static _ArmTimer() {
+        for spec in Schedules.specs {
+            if (spec.running)
+                return SetTimer(ScheduleManager._timerFn, ScheduleManager.BusyRefreshMs)
+        }
+        SetTimer(ScheduleManager._timerFn, ScheduleManager.RefreshMs)
+    }
+
+    ; Without this, a schedule could start on top of a half-done redraw, which
+    ; then stays half done, its timer unable to fire, until that run ends.
+    static _Uninterrupted(fn) {
+        wasCritical := A_IsCritical
+        Critical("On")
+        try {
+            fn.Call()
+        } finally {
+            Critical(wasCritical ? wasCritical : "Off")
+        }
     }
 
     static _Build() {
@@ -269,7 +369,8 @@ class ScheduleManager {
         g.MarginX := 12
         g.MarginY := 12
         g.Add("ListView", "vList xm ym w1016 h220 -Multi Grid NoSortHdr", ["Name", "Status", "When", "Next Run", "Last Run"])
-        g["List"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._Select(item)
+        g["List"].OnEvent("ItemSelect", (ctl, item, selected) => selected
+            ? ScheduleManager._Uninterrupted(() => ScheduleManager._Select(item))
             : SetTimer(ScheduleManager._keepFn, -1))
         g.Add("Button", "vRun xm y+8 w110", "&Run Now").OnEvent("Click", (*) => ScheduleManager._Do("run"))
         g.Add("Button", "vPause x+8 yp w110", "&Pause").OnEvent("Click", (*) => ScheduleManager._Do("pause"))
@@ -282,7 +383,8 @@ class ScheduleManager {
         g.Add("Edit", "vDetails xm y+4 w500 h330 ReadOnly Multi -Wrap HScroll VScroll")
         g.SetFont("s10", "Segoe UI")
         g.Add("ListView", "vRuns x524 yp w504 h140 -Multi Grid NoSortHdr", ["Started", "Trigger", "Result", "Duration"])
-        g["Runs"].OnEvent("ItemSelect", (ctl, item, selected) => selected ? ScheduleManager._SelectRun(item) : 0)
+        g["Runs"].OnEvent("ItemSelect", (ctl, item, selected) => selected
+            ? ScheduleManager._Uninterrupted(() => ScheduleManager._SelectRun(item)) : 0)
         g.SetFont("s9", "Consolas")
         g.Add("Edit", "vRunLog x524 y+6 w504 h184 ReadOnly Multi -Wrap HScroll VScroll")
         g.SetFont("s10", "Segoe UI")
@@ -332,7 +434,8 @@ class ScheduleManager {
         now := A_Now
         row := 0
         for i, entry in ScheduleManager._entries {
-            lv.Add("", ScheduleManager._RowText(entry, now)*)
+            entry.row := ScheduleManager._RowText(entry, now)
+            lv.Add("", entry.row*)
             if (entry.key == ScheduleManager._selected)
                 row := i
         }
@@ -365,8 +468,21 @@ class ScheduleManager {
         lv := ScheduleManager.Gui["List"]
         now := A_Now
         for i, entry in ScheduleManager._entries
-            lv.Modify(i, "", ScheduleManager._RowText(entry, now)*)
+            ScheduleManager._SetRow(lv, i, entry, ScheduleManager._RowText(entry, now))
         ScheduleManager._SetStatus()
+    }
+
+    ; Changes a row's text only when it differs from what holder.row says is
+    ; there, so the list doesn't flicker. Returns whether it did.
+    static _SetRow(lv, row, holder, cells) {
+        for i, cell in cells {
+            if (cell !== holder.row[i]) {
+                holder.row := cells
+                lv.Modify(row, "", cells*)
+                return true
+            }
+        }
+        return false
     }
 
     ; A click on empty space clears the list's selection; select the
@@ -418,58 +534,129 @@ class ScheduleManager {
         g["Cancel"].Enabled := spec != "" && spec.allow.cancel && Schedules.IsWaiting(spec)
     }
 
-    ; Newest first; keeps the selected run selected.
+    ; Newest first. Rows are redrawn in place unless runs came or went, so the
+    ; list keeps its scroll position.
     static _FillRuns(runs, now) {
         lv := ScheduleManager.Gui["Runs"]
         ordered := []
         i := runs.Length
         while (i >= 1)
             ordered.Push(runs[i--])
-        lv.Opt("-Redraw")
-        lv.Delete()
-        selectRow := 0
-        for row, rec in ordered {
-            lv.Add("", ScheduleManager.WhenText(rec.start, now, true), rec.trigger,
-                ScheduleManager.ResultLabel(rec), ScheduleManager.RunDuration(rec))
-            if (rec = ScheduleManager._shownRun)
-                selectRow := row
-        }
-        loop 4
-            lv.ModifyCol(A_Index, "AutoHdr")
-        lv.Opt("+Redraw")
-        ScheduleManager._runs := ordered
-        if (!selectRow && ordered.Length)
-            selectRow := 1
-        if (selectRow) {
-            lv.Modify(selectRow, "Select")
-            ScheduleManager._shownRun := ordered[selectRow]
-            ScheduleManager._SetText(ScheduleManager.Gui["RunLog"], ScheduleManager.RunText(ordered[selectRow]), true)
+        old := ScheduleManager._runs
+        same := old.Length = ordered.Length
+        for row, rec in ordered
+            same := same && old[row].rec = rec
+        changed := !same
+        if (same) {
+            for row, rec in ordered
+                changed := ScheduleManager._SetRow(lv, row, old[row], ScheduleManager._RunCells(rec, now)) || changed
         } else {
-            ScheduleManager._shownRun := ""
-            ScheduleManager._SetText(ScheduleManager.Gui["RunLog"], "No runs yet.")
+            lv.Opt("-Redraw")
+            lv.Delete()
+            ScheduleManager._runs := []
+            for rec in ordered {
+                cells := ScheduleManager._RunCells(rec, now)
+                ScheduleManager._runs.Push({ rec: rec, row: cells })
+                lv.Add("", cells*)
+            }
         }
+        if (changed) {
+            loop 4
+                lv.ModifyCol(A_Index, "AutoHdr")
+        }
+        if !same
+            lv.Opt("+Redraw")
+        row := ScheduleManager.RunRow(ordered, ScheduleManager._shownRun, ScheduleManager._newestRun)
+        ScheduleManager._newestRun := ScheduleManager.NewestRun(ordered)
+        if (row && (!same || ordered[row] != ScheduleManager._shownRun))
+            lv.Modify(row, "Select Vis")
+        ScheduleManager._shownRun := row ? ordered[row] : ""
+        ScheduleManager._ShowLog()
+    }
+
+    static _RunCells(rec, now) => [ScheduleManager.WhenText(rec.start, now, true), rec.trigger,
+        ScheduleManager.ResultLabel(rec), ScheduleManager.RunDuration(rec, now)]
+
+    ; The shown run's log. Another run's starts at its top, or at the end
+    ; while it's running.
+    static _ShowLog() {
+        rec := ScheduleManager._shownRun
+        ctl := ScheduleManager.Gui["RunLog"]
+        text := IsObject(rec) ? ScheduleManager.RunText(rec, Schedules.LiveText(rec)) : "No runs yet."
+        if (rec = ScheduleManager._loggedRun)
+            return ScheduleManager._SetText(ctl, text, "follow")
+        ScheduleManager._loggedRun := rec
+        ScheduleManager._SetText(ctl, text, IsObject(rec) && ScheduleManager.IsActive(rec) ? "end" : "top")
     }
 
     static _SelectRun(row) {
         if (row < 1 || row > ScheduleManager._runs.Length)
             return
-        rec := ScheduleManager._runs[row]
-        ScheduleManager._shownRun := rec
-        ScheduleManager._SetText(ScheduleManager.Gui["RunLog"], ScheduleManager.RunText(rec), true)
+        ScheduleManager._shownRun := ScheduleManager._runs[row].rec
+        ScheduleManager._ShowLog()
     }
 
-    ; Sets a read-only box's text only when it changed, keeping its scroll
-    ; position (or scrolling to the end for a log that grew, with toEnd).
-    static _SetText(ctl, text, toEnd := false) {
-        if (ctl.Value = text)
+    ; Sets a read-only box's text only when it changed. scroll: "keep" the
+    ; position, "follow" the end if it was in view (else keep), or go to the
+    ; "top" or "end". Selected text stays selected while
+    ; it is still there.
+    static _SetText(ctl, text, scroll := "keep") {
+        ; ctl.Value has `n line ends where text has `r`n, so it can't be compared.
+        old := ctl.HasOwnProp("shownText") ? ctl.shownText : ""
+        if (text == old) {
+            if (scroll = "top" || scroll = "end")
+                SendMessage(0xB6, 0, scroll = "end" ? 0x7FFFFFFF : -0x7FFFFFFF, ctl) ; EM_LINESCROLL
             return
-        grew := toEnd && ctl.Value != "" && SubStr(text, 1, StrLen(ctl.Value)) = ctl.Value
-        first := SendMessage(0xCE, 0, 0, ctl) ; EM_GETFIRSTVISIBLELINE
+        }
+        across := scroll = "top" || scroll = "end" ? 0 : ScheduleManager._ScrollInfo(ctl, 0).pos
+        if (scroll = "follow")
+            scroll := ScheduleManager._AtEnd(ctl) ? "end" : "keep"
+        first := SendMessage(0xCE, 0, 0, ctl) ; EM_GETFIRSTVISIBLELINE (0-based)
+        from := Buffer(4, 0), to := Buffer(4, 0)
+        SendMessage(0xB0, from.Ptr, to.Ptr, ctl) ; EM_GETSEL
+        selFrom := NumGet(from, "uint"), selTo := NumGet(to, "uint")
+        ctl.Opt("-Redraw")
         ctl.Value := text
-        if (grew)
-            SendMessage(0xB6, 0, 0x7FFFFFFF, ctl) ; EM_LINESCROLL to the end
-        else if (first)
-            SendMessage(0xB6, 0, first, ctl)
+        ctl.shownText := text
+        if (scroll != "top" && selTo > selFrom) {
+            pos := ScheduleManager.MovedTo(old, text, selFrom, selTo - selFrom)
+            if (pos >= 0)
+                SendMessage(0xB1, pos, pos + selTo - selFrom, ctl) ; EM_SETSEL
+        }
+        if (scroll = "end")
+            SendMessage(0xB6, 0, 0x7FFFFFFF, ctl)
+        else if (scroll = "keep" && first)
+            SendMessage(0xB6, 0, ScheduleManager._LineNow(ctl, old, text, first), ctl)
+        if across
+            SendMessage(0x114, 4 | across << 16, 0, ctl) ; WM_HSCROLL, SB_THUMBPOSITION
+        ctl.Opt("+Redraw")
+    }
+
+    ; The line (0-based) in text of what was line first of old: a long output
+    ; loses its oldest lines as it grows. The same number when it's gone.
+    static _LineNow(ctl, old, text, first) {
+        for count in [3, 1] {
+            chunk := ScheduleManager.LinesAt(old, first, count)
+            pos := chunk.text = "" ? -1 : ScheduleManager.MovedTo(old, text, chunk.from, StrLen(chunk.text))
+            if (pos >= 0)
+                return SendMessage(0xC9, pos, 0, ctl) ; EM_LINEFROMCHAR
+        }
+        return first
+    }
+
+    ; Whether the box's last line is in view.
+    static _AtEnd(ctl) {
+        info := ScheduleManager._ScrollInfo(ctl, 1)
+        return info.pos + info.page > info.max
+    }
+
+    ; bar: 0 across, 1 down.
+    static _ScrollInfo(ctl, bar) {
+        info := Buffer(28, 0) ; SCROLLINFO
+        NumPut("uint", info.Size, "uint", 0x17, info) ; SIF_ALL
+        if !DllCall("GetScrollInfo", "ptr", ctl.Hwnd, "int", bar, "ptr", info)
+            return { pos: 0, page: 1, max: 0 }
+        return { pos: NumGet(info, 20, "int"), page: NumGet(info, 16, "uint"), max: NumGet(info, 12, "int") }
     }
 
     static _Do(what) {
