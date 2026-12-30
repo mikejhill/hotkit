@@ -72,6 +72,10 @@ every schedule in the config, including disabled ones, ones for other PCs
   types or a command line isn't copied into the history file. Error messages
   are in the status log (*Open Status Log*).
 
+A run in progress updates as it goes: the step it is on, what its program has
+printed so far, and how long it has taken. The window moves on to a new run
+when one starts, unless you selected an older run.
+
 The buttons act on the selected schedule:
 
 | Button | Does | Action | Turned off by |
@@ -102,11 +106,14 @@ Hotkit started, so a reload starts their upcoming times over.
 
 When a schedule runs a program with `run.wait`, what the program prints
 (standard output and errors, in order) goes into the run's log in the
-Schedules window once the program ends. The last 100 lines are kept, up to
+Schedules window, where it shows as it is printed. Many programs hold back
+output that doesn't go to a console, so it can arrive in blocks or only at the
+end. The last 100 lines are kept, up to
 8,000 characters, without colors. Text is read as UTF-8 or UTF-16, or else in
 the console's code page.
 
-The output is saved with the history in `schedules.json` on this PC. Turn it
+Once the program ends, the output is saved with the history in
+`schedules.json` on this PC. Turn it
 off for a program that prints private text, or one whose own console window
 you want to read, since captured output doesn't appear there:
 

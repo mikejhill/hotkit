@@ -53,7 +53,11 @@ class Schedules {
     ; from another config file): written back untouched, never lost.
     static _otherPaused := []
     static _otherRuns := Map()
-    ; Called with no arguments when a run starts, logs a step, or ends, and
+    ; run record -> what its current step is doing, for the Schedules window.
+    ; Not part of the record, so it isn't saved.
+    static _live := Map()
+    ; Called with no arguments when a run starts, starts or logs a step, gets
+    ; more program output, or ends, and
     ; when a schedule is paused or resumed (the Schedules window refreshes).
     static OnChange := ""
     ; Test seams: Runner(spec, trigger) replaces running the steps;
@@ -99,6 +103,7 @@ class Schedules {
         Schedules._firstHandlers.CaseSense := "Off"
         Schedules._lastTick := ""
         Schedules._handlerIdle := false
+        Schedules._live := Map()
     }
 
     ; Adds the "schedules" list from config.
@@ -784,6 +789,7 @@ class Schedules {
                 Schedules.Delayer.Call(fn, step.wait)
                 return failed
             }
+            Schedules._SetLive(spec, "Running: " step.action)
             try {
                 ; schedule.run steps call RunNow directly, so it knows the
                 ; caller (a key pressed during a long step runs on another
@@ -833,7 +839,9 @@ class Schedules {
     ; Runs a step that can hand over its program's output, logs the output,
     ; and returns the exit code.
     static _RunCaptured(spec, step) {
-        r := ActionRegistry.Get(step.action).capture.Call(step.args*)
+        started := FormatTime(, "HH:mm:ss")
+        onOutput := (r) => Schedules._SetLive(spec, Schedules.LiveOutputText(step, r), started)
+        r := ActionRegistry.Get(step.action).capture.Call(onOutput, step.args*)
         Schedules._Log(spec, Schedules.OutputText(r))
         return r.exitCode
     }
@@ -845,6 +853,14 @@ class Schedules {
         if (r.output = "")
             return "No output."
         return (r.cut ? "Output (only the end is kept):" : "Output:") "`n    " StrReplace(r.output, "`n", "`n    ")
+    }
+
+    ; Pure: what a program still running has printed so far.
+    static LiveOutputText(step, r) {
+        text := (r.ended ? "Ended: " step.action ". This run goes on when a newer one is done." : "Running: " step.action)
+        if (r.output = "")
+            return text
+        return text "`n" Schedules.OutputText({ output: r.output, captured: true, cut: r.cut })
     }
 
     static _Resume(spec, start, token := "", *) {
@@ -1074,6 +1090,23 @@ class Schedules {
         Schedules.SaveState()
     }
 
+    ; What rec's current step is doing, with the time it started, or "".
+    static LiveText(rec) => Schedules._live.Get(rec, "")
+
+    ; Shows text for spec's current run until its next log line.
+    static _SetLive(spec, text, time := "") {
+        rec := spec.HasOwnProp("run") ? spec.run : ""
+        if !IsObject(rec)
+            return
+        Schedules._live[rec] := (time = "" ? FormatTime(, "HH:mm:ss") : time) "  " text
+        Schedules._Changed()
+    }
+
+    static _ClearLive(rec) {
+        if Schedules._live.Has(rec)
+            Schedules._live.Delete(rec)
+    }
+
     ; Adds a line to the log of spec's current run; state, when given,
     ; becomes the run's result so far (running or waiting).
     static _Log(spec, text, state := "") {
@@ -1082,6 +1115,7 @@ class Schedules {
             return
         if (state != "")
             rec.result := state
+        Schedules._ClearLive(rec)
         rec.log.Push(FormatTime(, "HH:mm:ss") "  " text)
         ; Keep the first line, which says what started the run.
         if (rec.log.Length > Schedules.LogLimit)
@@ -1096,6 +1130,7 @@ class Schedules {
         if !IsObject(rec)
             return
         spec.run := ""
+        Schedules._ClearLive(rec)
         if (result = "ok" && rec.failures)
             result := "failed"
         if (result = "failed")

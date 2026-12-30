@@ -43,7 +43,7 @@ class AppsModule {
         reg("run.wait", (command, options := "", workingDir := "") => RunWait(Paths.Expand(command), Paths.Expand(workingDir), options),
             "Run a command line and wait for it", "command, [options], [workingDir]")
             ; Schedules use this instead, to log what the program printed.
-            .capture := (command, options := "", workingDir := "") => ProgramOutput.Run(Paths.Expand(command), options, Paths.Expand(workingDir))
+            .capture := (onOutput, command, options := "", workingDir := "") => ProgramOutput.Run(Paths.Expand(command), options, Paths.Expand(workingDir), onOutput)
         reg("send", (keys) => Send(keys), "Send keystrokes (AutoHotkey Send syntax)", "keys")
         reg("sendText", (text) => SendText(text), "Type literal text", "text")
         reg("hotkey.trigger", (hk) => AppUtil.RunHotkey(hk), "Trigger another hotkey by its notation", "hotkey")

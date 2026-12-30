@@ -5,6 +5,10 @@
 ;   r := ProgramOutput.Run("tool.exe sync", "Hide")
 ;   r.exitCode, r.output, r.captured, r.cut
 ;
+; A fourth argument, onOutput(r), is called with what was printed so far
+; (r.output, r.cut) as it grows. r.ended says the program has ended, but a
+; newer thread is holding up Run's return.
+;
 ; Output goes to a temporary file rather than a pipe, so a background process
 ; the program leaves running neither holds up the wait nor loses its output
 ; handle. Windows deletes the file when the last handle closes, even if Hotkit
@@ -18,22 +22,35 @@ class ProgramOutput {
     ; so a program that prints without end can't fill the disk.
     static HeadBytes := 65536
     static TrimBytes := 16 * 1048576
+    ; How often a running program's file is looked at.
+    static PollMs := 200
     static _count := 0
 
     ; Like RunWait, plus the program's output (stdout and stderr together).
     ; What can't be started directly (a document, a "*RunAs" command, a
     ; program that needs elevation) is run by RunWait, with captured false; so
     ; is everything when the temp folder's drive has no sparse files.
-    static Run(command, options := "", workingDir := "") {
-        started := ProgramOutput._Start(command, ProgramOutput.ShowMode(options), workingDir)
+    static Run(command, options := "", workingDir := "", onOutput := "") {
+        started := ProgramOutput._Start(command, ProgramOutput.ShowMode(options), workingDir, onOutput)
         if !IsObject(started)
             return { exitCode: RunWait(command, workingDir, options), output: "", captured: false, cut: false }
         ; Sleep keeps hotkeys and timers going, as RunWait does.
         while (DllCall("WaitForSingleObject", "ptr", started.process, "uint", 0, "uint") = 0x102)
             Sleep(20)
+        ; Before the last read: _Report mustn't move the reader during it, or
+        ; use the process handle once it's closed.
+        started.onOutput := ""
         code := 0
         DllCall("GetExitCodeProcess", "ptr", started.process, "int*", &code)
         DllCall("CloseHandle", "ptr", started.process)
+        kept := ProgramOutput._Read(started)
+        started.done := true
+        ProgramOutput._Tend(started)
+        return { exitCode: code, output: kept.text, captured: true, cut: kept.cut }
+    }
+
+    ; The end of what the program has printed so far: { text, cut }.
+    static _Read(started) {
         ; A character takes at most 4 bytes, so this covers MaxChars.
         size := started.reader.Length
         length := Min(size, ProgramOutput.MaxChars * 4)
@@ -46,13 +63,10 @@ class ProgramOutput {
         head := Buffer(4096, 0)
         started.reader.Pos := 0
         utf16 := ProgramOutput.IsUtf16(head, started.reader.RawRead(head, head.Size))
-        started.done := true
-        ProgramOutput._Tend(started)
         text := ProgramOutput.Decode(data, length, utf16, start > 0)
         if (start > 0)
             text := ProgramOutput.FromLineStart(text)
-        kept := ProgramOutput.Tail(ProgramOutput.Clean(text), start > 0)
-        return { exitCode: code, output: kept.text, captured: true, cut: kept.cut }
+        return ProgramOutput.Tail(ProgramOutput.Clean(text), start > 0)
     }
 
     ; Pure: the ShowWindow mode for RunWait's options (Hide, Min, Max).
@@ -162,7 +176,7 @@ class ProgramOutput {
     ; Starts the command with its output going to a temporary file. Returns
     ; { process, reader, freed, ... }, or "" when Windows can't start it directly.
     ; mutate: off (Win32 process creation)
-    static _Start(command, showMode, workingDir) {
+    static _Start(command, showMode, workingDir, onOutput := "") {
         path := A_Temp "\hotkit-output-" ProcessExist() "-" A_TickCount "-" (++ProgramOutput._count) ".txt"
         ; SECURITY_ATTRIBUTES with bInheritHandle.
         sa := Buffer(A_PtrSize * 3, 0)
@@ -198,11 +212,12 @@ class ProgramOutput {
                 if DllCall("CreateProcessW", "ptr", 0, "ptr", line, "ptr", 0, "ptr", 0, "int", true, "uint", 0, "ptr", 0,
                     "ptr", workingDir = "" ? 0 : StrPtr(workingDir), "ptr", si, "ptr", pi) {
                     DllCall("CloseHandle", "ptr", NumGet(pi, A_PtrSize, "ptr"))
-                    started := { process: NumGet(pi, 0, "ptr"), reader: reader, freed: ProgramOutput.HeadBytes, done: false }
-                    ; A timer, so trimming goes on while another schedule or key
-                    ; interrupts the wait.
-                    started.timer := ProgramOutput._Tend.Bind(ProgramOutput, started)
-                    SetTimer(started.timer, 200)
+                    started := { process: NumGet(pi, 0, "ptr"), reader: reader, freed: ProgramOutput.HeadBytes, done: false,
+                        onOutput: onOutput, reportedSize: 0, reportedEnd: false }
+                    ; A timer, so trimming and reporting go on while another
+                    ; schedule or key interrupts the wait.
+                    started.timer := ProgramOutput._Poll.Bind(ProgramOutput, started)
+                    SetTimer(started.timer, ProgramOutput.PollMs)
                     break
                 }
             }
@@ -222,6 +237,29 @@ class ProgramOutput {
         ; FSCTL_SET_ZERO_DATA
         if DllCall("DeviceIoControl", "ptr", started.reader.Handle, "uint", 0x980C8, "ptr", range, "uint", 16, "ptr", 0, "uint", 0, "uint*", 0, "ptr", 0)
             started.freed := end
+    }
+
+    ; Critical, so nothing long can start on top of this timer and stop it from
+    ; firing. It ends with the timer's thread.
+    static _Poll(started, *) {
+        Critical("On")
+        ProgramOutput._Report(started)
+        ProgramOutput._Tend(started)
+    }
+
+    ; Hands over what was printed so far when there is more of it, and once
+    ; when the program has ended but Run hasn't returned.
+    static _Report(started) {
+        if !HasMethod(started.onOutput)
+            return
+        size := started.reader.Length
+        ended := DllCall("WaitForSingleObject", "ptr", started.process, "uint", 0, "uint") != 0x102
+        if (size = started.reportedSize && ended = started.reportedEnd)
+            return
+        started.reportedSize := size
+        started.reportedEnd := ended
+        kept := ProgramOutput._Read(started)
+        started.onOutput.Call({ output: kept.text, cut: kept.cut, ended: ended })
     }
 
     ; Trims the file until the run is done and no background process the
