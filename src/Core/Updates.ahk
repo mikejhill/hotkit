@@ -39,6 +39,8 @@ class Updates {
     static _checking := false
     static _manual := false         ; the user is waiting for the check in progress
     static _auto := false           ; nobody is waiting for the install in progress
+    static _installed := ""         ; version installed on disk, waiting for the restart
+    static _failed := ""            ; version the failure in the window is about
     static _releasePage := ""       ; what the window's Open Release Page opens
     static _notified := ""
     static _autoFailed := ""
@@ -141,6 +143,11 @@ class Updates {
     ; Asks GitHub for the latest release. manual: follow the check in the update
     ; window, also when one is already in progress, and report any result.
     static Check(manual := false) {
+        if (Updates._installed != "") {
+            if (manual)
+                Updates._ShowWindow("installed", Updates._installed, true)
+            return  ; the restarted Hotkit checks again
+        }
         if (manual) {
             if (Updates.Busy)
                 return Updates._ShowWindow("installing", Updates.Available.version, true)
@@ -207,7 +214,7 @@ class Updates {
     ; Opens the update window on the available release. A toast can appear under
     ; the pointer, so clicking it only offers the update.
     static Offer() {
-        if (Updates.Available = "" || Updates.Busy)
+        if (Updates.Available = "" || Updates.Busy || Updates._installed != "")
             return Updates.Check(true)
         Updates._ShowWindow("available", Updates.Available.version, true)
     }
@@ -223,6 +230,8 @@ class Updates {
                 if (Updates.OnRestart != "")
                     Updates.OnRestart.Call()
             case "installFailed":
+                if (Updates.Available = "" || Updates.Available.version != Updates._failed)
+                    return Updates.Offer()  ; not the release the window is about
                 if (Updates._releasePage = "")
                     return Updates.Install()
                 Updates._Window().Close()
@@ -254,7 +263,7 @@ class Updates {
     }
 
     static _AutoTick() {
-        if (A_TimeIdle < Updates.IdleMs || Updates.Busy || Updates._Offering())
+        if (A_TimeIdle < Updates.IdleMs || Updates.Busy || Updates._manual || Updates._Offering())
             return
         SetTimer(Updates._autoTimer, 0)
         Updates._autoTimer := ""
@@ -273,6 +282,11 @@ class Updates {
     ; The tray item, app.update, and Install Now: installs the available
     ; release, or checks for one when none is known yet.
     static Install(auto := false) {
+        if (Updates._installed != "") {
+            if (!auto && Updates.OnRestart != "")
+                Updates.OnRestart.Call()
+            return
+        }
         release := Updates.Available
         if (release = "") {
             if (!auto)
@@ -280,7 +294,6 @@ class Updates {
             return
         }
         if (!auto) {
-            Updates._manual := false
             Updates._auto := false  ; also takes over an automatic install in progress
             Updates._ShowWindow("installing", release.version, true)
         }
@@ -293,6 +306,7 @@ class Updates {
         result := Updates.Apply(release)
         Updates.Busy := false
         if (result.ok) {
+            Updates._installed := release.version
             StatusLog.Info("updated to " release.version ", restarting")
             EnvSet("HOTKIT_UPDATED_FROM", Updates.Version)
             if (Updates._auto) {
@@ -312,6 +326,7 @@ class Updates {
             Updates._Toast({ color: "FF6060", fadeDelay: 8000 }, "Couldn't Update to v" release.version ":", result.message)
             return
         }
+        Updates._failed := release.version
         Updates._releasePage := result.notGit ? release.url : ""
         Updates._ShowWindow("installFailed", result.message)
     }
@@ -502,6 +517,8 @@ class Updates {
     static _Following() => Updates._Window().IsOpen() && Updates._Window().State = "installing"
 
     static _ShowWindow(state, detail := "", activate := false) {
+        if (state != "checking")
+            Updates._manual := false  ; the window no longer waits for a check
         view := UpdateWindow.View(state, Updates.Version, detail, state = "installFailed" && Updates._releasePage != "")
         Updates._Window().Show(state, view, activate)
     }

@@ -38,6 +38,8 @@ class Updates_Tests {
         Updates_Tests.Restarts := 0
         Updates_Tests.Window := Updates.Window := Updates_FakeWindow()
         Updates._manual := false
+        Updates._installed := ""
+        Updates._failed := ""
         Updates._auto := false
         Updates._releasePage := ""
         Updates.Version := "1.4.2"
@@ -483,6 +485,9 @@ class Updates_Tests {
             Updates_Tests.AutoInstallDuring(() => Updates.Check(true))
             Assert.Equal("installing installed", Updates_Tests.Window.Trail)
             Assert.Equal(0, Updates_Tests.Restarts, "checking doesn't ask for a restart")
+            Updates_Tests.Window.Close()
+            Updates.Check(true)
+            Assert.Equal("installing installed installed", Updates_Tests.Window.Trail, "not offered a second time")
             Updates.OnWindowAction("installed")
             Assert.Equal(1, Updates_Tests.Restarts, "Restart Now does")
         } finally {
@@ -513,6 +518,60 @@ class Updates_Tests {
         } finally {
             Updates.IdleMs := saved
         }
+    }
+
+    static Test_InstallAfterAnInstallOnlyRestarts() {
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0x7FFFFFFF
+            Updates_Tests.AutoInstallDuring(() => "")
+            Updates_Tests.FakeGit()
+            Updates.Install()
+            Assert.Equal(0, Updates_Tests.GitCalls.Length)
+            Assert.Equal(1, Updates_Tests.Restarts)
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_TryAgainOffersAReleaseFoundSinceTheFailure() {
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        Updates_Tests.FakeGit(Map("fetch", { exit: 1, out: "offline" }))
+        Updates.Install()
+        calls := Updates_Tests.GitCalls.Length
+        Updates_Tests.Respond(200, Updates_Tests.Release("v2.0.0"))
+        Updates.Check()
+        Updates.OnWindowAction("installFailed")
+        Assert.Equal("installing installFailed available", Updates_Tests.Window.Trail)
+        Assert.Equal("Hotkit 2.0.0 Is Available", Updates_Tests.Window.Last.heading)
+        Assert.Equal(calls, Updates_Tests.GitCalls.Length)
+    }
+
+    static Test_AutomaticInstallWaitsForAManualCheck() {
+        Updates_Tests.FakeGit()
+        Updates_Tests.Defer()
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0
+            Updates.Check(true)
+            Updates._StartAutoInstall()
+            Assert.Equal(0, Updates_Tests.GitCalls.Length)
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_DismissedToastOfferIgnoresTheCheckItReplaced() {
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        Updates._notified := "1.5.0"
+        Updates_Tests.Defer()
+        Updates.Check(true)
+        Updates.Offer()
+        Updates_Tests.Window.Close()
+        Updates_Tests.Answer.Call(200, Updates_Tests.Release("v1.5.0"), "")
+        Assert.Equal("checking available", Updates_Tests.Window.Trail)
+        Assert.False(Updates_Tests.Window.Open)
     }
 
     static Test_WithdrawnReleaseClosesTheOffer() {
