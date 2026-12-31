@@ -14,7 +14,7 @@ class UpdateWindow {
     ; Pure: what the window says in each state: { heading, text, primary,
     ; secondary, busy }. primary is the main button's label and secondary the
     ; dismissing one's; "" hides the button. current is the running version,
-    ; and detail an error or, for "available" and "installing", the new version.
+    ; and detail an error or, for the other states, the new version.
     static View(state, current, detail := "", hasPage := false) {
         view := (heading, text, primary, secondary, busy := false) =>
             { heading: heading, text: text, primary: primary, secondary: secondary, busy: busy }
@@ -28,6 +28,8 @@ class UpdateWindow {
                     "You have " current ". Hotkit restarts when the update is done.", "&Install Now", "&Later")
             case "installing":
                 return view("Updating to v" detail "…", "Hotkit restarts when the update is done.", "", "", true)
+            case "installed":
+                return view("Updated to v" detail, "Hotkit restarts once you're idle, or right away with Restart Now.", "&Restart Now", "&Later")
             case "checkFailed":
                 return view("Couldn't Check for Updates", detail, "&Try Again", "Close")
             case "installFailed":
@@ -57,6 +59,8 @@ class UpdateWindow {
         UpdateWindow.State := state
         UpdateWindow._view := view
         UpdateWindow._Fill(view)
+        ; Tab reaches the text only when there is an error to copy.
+        g["Text"].Opt((state = "checkFailed" || state = "installFailed" ? "+" : "-") "TabStop")
         g.Show("AutoSize " (wasOpen ? "" : options " ") (activate ? "" : "NoActivate"))
         if WinActive(g.Hwnd)
             UpdateWindow._Focus()

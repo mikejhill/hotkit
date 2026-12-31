@@ -467,6 +467,62 @@ class Updates_Tests {
         }
     }
 
+    ; Runs fn while an automatic install is downloading; fetchExit is git's answer.
+    static AutoInstallDuring(fn, fetchExit := 0) {
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        Updates.GitRunner := (args) => (InStr(args, "fetch") ? fn.Call() : "",
+            { exit: InStr(args, "fetch") ? fetchExit : 0,
+                out: InStr(args, "rev-parse") ? "C:/hotkit" : InStr(args, "symbolic-ref") ? "refs/heads/main" : "" })
+        Updates.Install(true)
+    }
+
+    static Test_CheckDuringAutomaticInstallKeepsTheIdleRestart() {
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0x7FFFFFFF
+            Updates_Tests.AutoInstallDuring(() => Updates.Check(true))
+            Assert.Equal("installing installed", Updates_Tests.Window.Trail)
+            Assert.Equal(0, Updates_Tests.Restarts, "checking doesn't ask for a restart")
+            Updates.OnWindowAction("installed")
+            Assert.Equal(1, Updates_Tests.Restarts, "Restart Now does")
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_FollowedAutomaticInstallFailsInTheWindow() {
+        Updates_Tests.AutoInstallDuring(() => Updates.Check(true), 1)
+        Assert.Equal("installing installFailed", Updates_Tests.Window.Trail)
+        Assert.Equal(0, Updates_Tests.Toasts.Length)
+        Assert.Equal("1.5.0", Updates._autoFailed)
+    }
+
+    static Test_AutomaticInstallWaitsForAnOpenOffer() {
+        Updates.Settings := Updates.ReadSettings(Config.FromText('{ "settings": { "updates": { "apply": "auto" } } }'))
+        Updates_Tests.FakeGit()
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0
+            Updates.Check(true)
+            Updates.Check()
+            Assert.Equal(0, Updates_Tests.GitCalls.Length, "the offer is still open")
+            Updates_Tests.Window.Close()
+            Updates._AutoTick()
+            Assert.Equal(1, Updates_Tests.Restarts)
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_WithdrawnReleaseClosesTheOffer() {
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check(true)
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.4.2"))
+        Updates.Check()
+        Assert.Equal("checking available current", Updates_Tests.Window.Trail)
+    }
+
     static Test_CheckResultDuringInstallIsIgnored() {
         Updates_Tests.Defer()
         Updates.Check(true)

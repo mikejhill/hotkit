@@ -143,7 +143,7 @@ class Updates {
     static Check(manual := false) {
         if (manual) {
             if (Updates.Busy)
-                return Updates.Install()
+                return Updates._ShowWindow("installing", Updates.Available.version, true)
             Updates._manual := true
             Updates._ShowWindow("checking", , true)
         }
@@ -179,7 +179,7 @@ class Updates {
         }
         if (release = "" || Updates.Compare(release.version, Updates.Version) <= 0) {
             Updates._SetAvailable("")
-            if (manual)
+            if (manual || Updates._Offering())  ; an open offer is out of date
                 Updates._ShowWindow("current")
             return
         }
@@ -188,8 +188,7 @@ class Updates {
         if (isNew)
             StatusLog.Info("update available: " release.version)
         ; Offered in the window: to someone who asked, or in place of an older offer.
-        window := Updates._Window()
-        if (manual || (isNew && window.IsOpen() && window.State = "available")) {
+        if (manual || (isNew && Updates._Offering())) {
             Updates._notified := release.version
             Updates._ShowWindow("available", release.version)
             return
@@ -209,7 +208,7 @@ class Updates {
     ; the pointer, so clicking it only offers the update.
     static Offer() {
         if (Updates.Available = "" || Updates.Busy)
-            return Updates.Install()
+            return Updates.Check(true)
         Updates._ShowWindow("available", Updates.Available.version, true)
     }
 
@@ -220,6 +219,9 @@ class Updates {
                 Updates.Check(true)
             case "available":
                 Updates.Install()
+            case "installed":
+                if (Updates.OnRestart != "")
+                    Updates.OnRestart.Call()
             case "installFailed":
                 if (Updates._releasePage = "")
                     return Updates.Install()
@@ -252,7 +254,7 @@ class Updates {
     }
 
     static _AutoTick() {
-        if (A_TimeIdle < Updates.IdleMs || Updates.Busy)
+        if (A_TimeIdle < Updates.IdleMs || Updates.Busy || Updates._Offering())
             return
         SetTimer(Updates._autoTimer, 0)
         Updates._autoTimer := ""
@@ -293,8 +295,11 @@ class Updates {
         if (result.ok) {
             StatusLog.Info("updated to " release.version ", restarting")
             EnvSet("HOTKIT_UPDATED_FROM", Updates.Version)
-            if (Updates._auto)
+            if (Updates._auto) {
+                if Updates._Following()
+                    Updates._ShowWindow("installed", release.version)
                 Updates._RestartWhenIdle()  ; input may have resumed during the download
+            }
             else if (Updates.OnRestart != "")
                 Updates.OnRestart.Call()
             return
@@ -303,7 +308,7 @@ class Updates {
         StatusLog.Warn("update to " release.version " failed: " result.message)
         if (auto)
             Updates._autoFailed := release.version
-        if (Updates._auto) {
+        if (Updates._auto && !Updates._Following()) {
             Updates._Toast({ color: "FF6060", fadeDelay: 8000 }, "Couldn't Update to v" release.version ":", result.message)
             return
         }
@@ -489,6 +494,12 @@ class Updates {
     }
 
     static _Window() => Updates.Window != "" ? Updates.Window : UpdateWindow
+
+    ; Whether the window is open and waiting for Install Now or Later.
+    static _Offering() => Updates._Window().IsOpen() && Updates._Window().State = "available"
+
+    ; Whether the window is open on the install in progress.
+    static _Following() => Updates._Window().IsOpen() && Updates._Window().State = "installing"
 
     static _ShowWindow(state, detail := "", activate := false) {
         view := UpdateWindow.View(state, Updates.Version, detail, state = "installFailed" && Updates._releasePage != "")
