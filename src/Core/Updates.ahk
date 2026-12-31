@@ -200,7 +200,7 @@ class Updates {
             Updates._ShowWindow("available", release.version)
             return
         }
-        if (Updates.Settings.apply = "auto" && Updates._autoFailed != release.version) {
+        if Updates._InstallsItself() {
             Updates._StartAutoInstall()
             return
         }
@@ -240,11 +240,17 @@ class Updates {
     }
 
     ; Closing the window lets a check go on in the background: it then only
-    ; reports a new release, in a toast.
+    ; reports a new release, in a toast. Later in auto mode means once idle.
     static OnWindowClosed(state) {
         if (state = "checking")
             Updates._manual := false
+        if (state = "available" && Updates._InstallsItself())
+            Updates._StartAutoInstall()
     }
+
+    ; Whether auto mode installs the available release by itself.
+    static _InstallsItself() => Updates.Available != "" && Updates.Settings.apply = "auto"
+        && Updates._autoFailed != Updates.Available.version
 
     static _SetAvailable(release) {
         Updates.Available := release

@@ -7,6 +7,7 @@ class UpdateWindow {
     static Gui := ""
     static Title := "Hotkit Update"
     static Width := 380
+    static MaxLines := 12           ; longer text scrolls
     static State := ""
     static _view := ""
     static _lineHeight := 0
@@ -22,7 +23,7 @@ class UpdateWindow {
             case "checking":
                 return view("Checking for Updates…", "Looking for the latest release on GitHub.", "", "Close", true)
             case "current":
-                return view("Hotkit Is Up to Date", "Version " current " is the latest release.", "", "OK")
+                return view("Hotkit Is Up to Date", "You have " current ". There is no newer release.", "", "OK")
             case "available":
                 return view("Hotkit " detail " Is Available",
                     "You have " current ". Hotkit restarts when the update is done.", "&Install Now", "&Later")
@@ -103,6 +104,8 @@ class UpdateWindow {
         text := g["Text"]
         text.Value := StrReplace(view.text, "`n", "`r`n")
         lines := SendMessage(0xBA, 0, 0, text)  ; EM_GETLINECOUNT, wrapped lines included
+        DllCall("ShowScrollBar", "ptr", text.Hwnd, "int", 1, "int", lines > UpdateWindow.MaxLines)  ; SB_VERT
+        lines := Min(lines, UpdateWindow.MaxLines)
         text.GetPos(, &y)
         height := lines * UpdateWindow._lineHeight + 4
         text.Move(, , , height)

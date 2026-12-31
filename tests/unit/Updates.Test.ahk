@@ -221,7 +221,7 @@ class Updates_Tests {
         Assert.Equal(0, Updates_Tests.Toasts.Length, "scheduled checks stay quiet")
         Updates.Check(true)
         Assert.Equal("checking current", Updates_Tests.Window.Trail)
-        Assert.Equal("Version 1.4.2 is the latest release.", Updates_Tests.Window.Last.text)
+        Assert.Equal("You have 1.4.2. There is no newer release.", Updates_Tests.Window.Last.text)
     }
 
     static Test_FailedCheckIsQuietUnlessManual() {
@@ -425,6 +425,23 @@ class Updates_Tests {
         Assert.Equal("checking available", Updates_Tests.Window.Trail)
         Assert.Equal("", Updates._autoTimer)
         Assert.Equal(0, Updates_Tests.GitCalls.Length)
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0x7FFFFFFF
+            Updates_Tests.Window.Close()
+            Assert.True(Updates._autoTimer != "", "Later installs it once idle")
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_LaterDoesNotRetryAFailedAutomaticInstall() {
+        Updates.Settings := Updates.ReadSettings(Config.FromText('{ "settings": { "updates": { "apply": "auto" } } }'))
+        Updates._autoFailed := "1.5.0"
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check(true)
+        Updates_Tests.Window.Close()
+        Assert.Equal("", Updates._autoTimer)
     }
 
     static Test_ManualInstallFailureStaysInTheWindow() {
@@ -513,7 +530,7 @@ class Updates_Tests {
             Updates.Check()
             Assert.Equal(0, Updates_Tests.GitCalls.Length, "the offer is still open")
             Updates_Tests.Window.Close()
-            Updates._AutoTick()
+            Updates._AutoTick()  ; the timer the scheduled check started
             Assert.Equal(1, Updates_Tests.Restarts)
         } finally {
             Updates.IdleMs := saved
