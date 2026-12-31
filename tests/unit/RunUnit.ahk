@@ -30,6 +30,7 @@ OnError((err, *) => (FileAppend("Bail out! " err.Message " (" err.File ":" err.L
 #Include %A_ScriptDir%\..\..\src\Core\Updates.ahk
 #Include %A_ScriptDir%\..\..\src\Ui\ShortcutOsd.ahk
 #Include %A_ScriptDir%\..\..\src\Ui\ScheduleManager.ahk
+#Include %A_ScriptDir%\..\..\src\Ui\UpdateWindow.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Apps.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\QuickWindows.ahk
 #Include %A_ScriptDir%\..\..\src\Modules\Placement.ahk

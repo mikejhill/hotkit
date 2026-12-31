@@ -448,8 +448,10 @@ Quick windows hide by turning fully transparent and click-through rather than mi
 ## Updates
 
 Hotkit looks for a newer release on GitHub a minute after it starts and then
-every few hours. The tray item *Check for Updates* checks right away; when a
-release is found it becomes *Update to vX.Y.Z* and the tray tooltip says so.
+every few hours. The tray item *Check for Updates* checks right away, and its
+window shows the progress and the result, with *Install Now* when there is a
+newer release. Once a release is found, the tray item becomes
+*Update to vX.Y.Z* and the tray tooltip says so.
 
 ```jsonc
 "settings": {
@@ -462,19 +464,19 @@ release is found it becomes *Update to vX.Y.Z* and the tray tooltip says so.
 }
 ```
 
-- `manual`: a toast announces the release once; pick *Update to vX.Y.Z* to
-  install it.
+- `manual`: a toast announces the release once. Click it to open the update
+  window, or pick *Update to vX.Y.Z* in the tray to install it right away.
 - `auto`: the release is installed once the keyboard and mouse have been idle
   for two minutes, and Hotkit restarts only once you're idle again, so the
   restart doesn't interrupt typing.
 
 Installing needs a git clone and `git` on `PATH`. Hotkit downloads the release
 tag and fast-forwards the clone to it, then restarts itself and shows the new
-version. It changes nothing and explains why in a toast when the clone has
+version. It changes nothing and explains why when the clone has
 uncommitted changes, is not on a branch, or has commits the release doesn't
 have (for example a feature branch or a newer `main`). An automatic install
 that fails is not retried for that release; the tray item stays. Without a git
-clone, *Update to vX.Y.Z* opens the release page instead.
+clone, the update window links to the release page instead.
 
 `app.checkForUpdates` and `app.update` do the same from a binding. With
 `"check": false` Hotkit never contacts GitHub on its own; the tray item still

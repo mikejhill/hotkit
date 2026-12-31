@@ -1,15 +1,45 @@
 #Requires AutoHotkey v2.0
 
+; Stands in for UpdateWindow: records what it was asked to show.
+class Updates_FakeWindow {
+    State := "", Open := false, Shown := [], Views := [], Activated := []
+    IsOpen() => this.Open
+    Show(state, view, activate := false) {
+        this.State := state, this.Open := true
+        this.Shown.Push(state), this.Views.Push(view), this.Activated.Push(activate)
+    }
+    Close() {
+        this.Open := false
+        Updates.OnWindowClosed(this.State)
+    }
+    Last => this.Views[this.Views.Length]
+    Trail {
+        get {
+            out := ""
+            for state in this.Shown
+                out .= (A_Index = 1 ? "" : " ") state
+            return out
+        }
+    }
+}
+
 class Updates_Tests {
+    static Window := ""
     static Toasts := []
+    static ToastOptions := []
     static GitCalls := []
     static Restarts := 0
 
     static Setup() {
         StatusLog.Path := A_Temp "\hotkit-updates-" A_TickCount ".log"
         Updates_Tests.Toasts := []
+        Updates_Tests.ToastOptions := []
         Updates_Tests.GitCalls := []
         Updates_Tests.Restarts := 0
+        Updates_Tests.Window := Updates.Window := Updates_FakeWindow()
+        Updates._manual := false
+        Updates._auto := false
+        Updates._releasePage := ""
         Updates.Version := "1.4.2"
         Updates.RepoDir := "C:\hotkit"
         Updates.Settings := Updates.ReadSettings(Config.FromText("{}"))
@@ -18,7 +48,8 @@ class Updates_Tests {
         Updates._checking := false
         Updates._notified := ""
         Updates._autoFailed := ""
-        Updates.Toaster := (options, lines*) => Updates_Tests.Toasts.Push(Updates_Tests.Join(lines))
+        Updates.Toaster := (options, lines*) => (Updates_Tests.ToastOptions.Push(options),
+            Updates_Tests.Toasts.Push(Updates_Tests.Join(lines)))
         Updates.OnRestart := () => Updates_Tests.Restarts++
     }
 
@@ -28,6 +59,8 @@ class Updates_Tests {
         Updates._autoTimer := ""
         SetTimer(Updates._restartTimer, 0)
         Updates.Toaster := ""
+        Updates.Window := ""
+        Updates.Opener := ""
         Updates.GitRunner := ""
         Updates.Fetcher := ""
         Updates.OnRestart := ""
@@ -156,11 +189,15 @@ class Updates_Tests {
         Updates.Check()
         Assert.Equal("1.5.0", Updates.Available.version)
         Assert.Equal(1, Updates_Tests.Toasts.Length)
-        Assert.Equal("Hotkit 1.5.0 Is Available Tray › Update to v1.5.0", Updates_Tests.Toasts[1])
+        Assert.Equal("Hotkit 1.5.0 Is Available Click here or use the tray menu to update", Updates_Tests.Toasts[1])
         Updates.Check()
         Assert.Equal(1, Updates_Tests.Toasts.Length, "a scheduled check repeats no toast")
         Updates.Check(true)
-        Assert.Equal(2, Updates_Tests.Toasts.Length, "a manual check always answers")
+        Assert.Equal(1, Updates_Tests.Toasts.Length)
+        Assert.Equal("checking available", Updates_Tests.Window.Trail, "a manual check always answers, in the window")
+        Assert.Equal("Hotkit 1.5.0 Is Available", Updates_Tests.Window.Last.heading)
+        Assert.True(Updates_Tests.Window.Activated[1])
+        Assert.False(Updates_Tests.Window.Activated[2], "the result takes no focus")
         Assert.Equal(0, Updates_Tests.GitCalls.Length, "manual mode installs nothing by itself")
     }
 
@@ -181,7 +218,8 @@ class Updates_Tests {
         }
         Assert.Equal(0, Updates_Tests.Toasts.Length, "scheduled checks stay quiet")
         Updates.Check(true)
-        Assert.Equal("Hotkit Is Up to Date Version 1.4.2", Updates_Tests.Toasts[1])
+        Assert.Equal("checking current", Updates_Tests.Window.Trail)
+        Assert.Equal("Version 1.4.2 is the latest release.", Updates_Tests.Window.Last.text)
     }
 
     static Test_FailedCheckIsQuietUnlessManual() {
@@ -190,13 +228,16 @@ class Updates_Tests {
         Assert.Equal(0, Updates_Tests.Toasts.Length)
         Assert.Contains(FileRead(StatusLog.Path, "UTF-8"), "[WARN] update check failed: The server name")
         Updates.Check(true)
-        Assert.Equal("Couldn't Check for Updates: The server name or address could not be resolved", Updates_Tests.Toasts[1])
+        Assert.Equal("checking checkFailed", Updates_Tests.Window.Trail)
+        Assert.Equal("The server name or address could not be resolved", Updates_Tests.Window.Last.text)
         Updates_Tests.Respond(404, "")
         Updates.Check(true)
-        Assert.Equal("Couldn't Check for Updates: No releases found for mikejhill/hotkit.", Updates_Tests.Toasts[2])
+        Assert.Equal("No releases found for mikejhill/hotkit.", Updates_Tests.Window.Last.text)
         Updates_Tests.Respond(200, "not json")
-        Updates.Check(true)
-        Assert.Equal(3, Updates_Tests.Toasts.Length)
+        Updates.OnWindowAction("checkFailed")
+        Assert.Equal("checkFailed", Updates_Tests.Window.State, "Try Again checks again")
+        Assert.Equal(6, Updates_Tests.Window.Shown.Length)
+        Assert.Equal(0, Updates_Tests.Toasts.Length)
         Assert.Equal("", Updates.Available)
     }
 
@@ -323,7 +364,133 @@ class Updates_Tests {
         Updates_Tests.FakeGit()
         Updates.Install()
         Assert.Equal(0, Updates_Tests.GitCalls.Length)
-        Assert.Equal("Hotkit Is Up to Date Version 1.4.2", Updates_Tests.Toasts[1])
+        Assert.Equal("checking current", Updates_Tests.Window.Trail)
+    }
+
+    ; A fetcher that answers when Answer.Call(status, text, error) is called.
+    static Answer := ""
+    static Defer() {
+        Updates.Fetcher := (url, done) => Updates_Tests.Answer := done
+    }
+
+    static Test_ManualCheckJoinsOneInProgress() {
+        Updates_Tests.Defer()
+        Updates.Check()
+        Updates.Check(true)
+        Assert.Equal("checking", Updates_Tests.Window.Trail)
+        Updates_Tests.Answer.Call(200, Updates_Tests.Release("v1.4.2"), "")
+        Assert.Equal("checking current", Updates_Tests.Window.Trail)
+    }
+
+    static Test_ClosingTheWindowLeavesTheCheckInTheBackground() {
+        Updates_Tests.Defer()
+        Updates.Check(true)
+        Updates_Tests.Window.Close()
+        Updates_Tests.Answer.Call(200, Updates_Tests.Release("v1.5.0"), "")
+        Assert.Equal("checking", Updates_Tests.Window.Trail, "the window stays closed")
+        Assert.Equal(1, Updates_Tests.Toasts.Length, "a new release is still announced")
+    }
+
+    static Test_ToastClickOffersWithoutInstalling() {
+        Updates_Tests.FakeGit()
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check()
+        Updates_Tests.ToastOptions[1].onClick.Call()
+        Assert.Equal("available", Updates_Tests.Window.Trail)
+        Assert.True(Updates_Tests.Window.Activated[1])
+        Assert.Equal(0, Updates_Tests.GitCalls.Length)
+        Updates.OnWindowAction("available")
+        Assert.Equal("available installing", Updates_Tests.Window.Trail)
+        Assert.Equal(1, Updates_Tests.Restarts)
+    }
+
+    static Test_OpenOfferFollowsANewerRelease() {
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check(true)
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.6.0"))
+        Updates.Check()
+        Assert.Equal("Hotkit 1.6.0 Is Available", Updates_Tests.Window.Last.heading)
+        Updates.Check()
+        Assert.Equal(3, Updates_Tests.Window.Shown.Length, "an unchanged offer isn't redrawn")
+        Assert.Equal(0, Updates_Tests.Toasts.Length)
+    }
+
+    static Test_ManualCheckInAutoModeOffersInstead() {
+        Updates.Settings := Updates.ReadSettings(Config.FromText('{ "settings": { "updates": { "apply": "auto" } } }'))
+        Updates_Tests.FakeGit()
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check(true)
+        Assert.Equal("checking available", Updates_Tests.Window.Trail)
+        Assert.Equal("", Updates._autoTimer)
+        Assert.Equal(0, Updates_Tests.GitCalls.Length)
+    }
+
+    static Test_ManualInstallFailureStaysInTheWindow() {
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "https://example.test/v1.5.0" }
+        Updates_Tests.FakeGit(Map("status", { exit: 0, out: " M x" }))
+        Updates.Install()
+        Assert.Equal("installing installFailed", Updates_Tests.Window.Trail)
+        Assert.Equal(0, Updates_Tests.Toasts.Length)
+        Assert.Equal("The Hotkit folder has uncommitted changes.`n`nYou still have 1.4.2.", Updates_Tests.Window.Last.text)
+        Assert.Equal("&Try Again", Updates_Tests.Window.Last.primary)
+        Updates_Tests.FakeGit()
+        Updates.OnWindowAction("installFailed")
+        Assert.Equal(1, Updates_Tests.Restarts, "Try Again installs")
+    }
+
+    static Test_WithoutACloneTheWindowOpensTheReleasePage() {
+        opened := []
+        Updates.Opener := (url) => opened.Push(url)
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "https://example.test/v1.5.0" }
+        Updates_Tests.FakeGit(Map("rev-parse", { exit: 128, out: "fatal: not a git repository" }))
+        Updates.Install()
+        Assert.Equal("&Open Release Page", Updates_Tests.Window.Last.primary)
+        Assert.Equal(0, opened.Length, "only on request")
+        Updates.OnWindowAction("installFailed")
+        Assert.Equal("https://example.test/v1.5.0", opened[1])
+        Assert.False(Updates_Tests.Window.Open)
+    }
+
+    static Test_ManualInstallTakesOverAnAutomaticOne() {
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0x7FFFFFFF
+            ; The user picks the tray item while the automatic install runs.
+            Updates.GitRunner := (args) => (InStr(args, "fetch") ? Updates.Install() : "",
+                { exit: 0, out: InStr(args, "rev-parse") ? "C:/hotkit" : InStr(args, "symbolic-ref") ? "refs/heads/main" : "" })
+            Updates.Install(true)
+            Assert.Equal("installing", Updates_Tests.Window.Trail)
+            Assert.Equal(1, Updates_Tests.Restarts, "restarts without waiting for idle")
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_CheckResultDuringInstallIsIgnored() {
+        Updates_Tests.Defer()
+        Updates.Check(true)
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+        Updates.GitRunner := (args) => (InStr(args, "status") ? Updates_Tests.Answer.Call(0, "", "offline") : "",
+            { exit: InStr(args, "fetch") ? 1 : 0, out: InStr(args, "rev-parse") ? "C:/hotkit" : "" })
+        Updates.Install()
+        Assert.Equal("checking installing installFailed", Updates_Tests.Window.Trail)
+        Assert.False(Updates._checking)
+    }
+
+    static Test_WindowViews() {
+        for state in ["checking", "installing"] {
+            v := UpdateWindow.View(state, "1.4.2", "1.5.0")
+            Assert.True(v.busy, state)
+            Assert.Equal("", v.primary, state)
+        }
+        v := UpdateWindow.View("available", "1.4.2", "1.5.0")
+        Assert.False(v.busy)
+        Assert.Equal("You have 1.4.2. Hotkit restarts when the update is done.", v.text)
+        Assert.Equal("&Install Now", v.primary)
+        Assert.Equal("&Later", v.secondary)
+        Assert.Equal("&Try Again", UpdateWindow.View("checkFailed", "1.4.2", "x").primary)
+        Assert.Throws(() => UpdateWindow.View("nope", "1.4.2"), "Unknown update window state")
     }
 
     static Test_AutoModeWaitsForIdleThenInstalls() {
@@ -359,7 +526,7 @@ class Updates_Tests {
             Updates.Check()
             Assert.Equal(calls, Updates_Tests.GitCalls.Length, "no retry for a version that failed")
             Assert.Equal("1.5.0", Updates.Available.version, "still offered in the tray")
-            Assert.Equal("Hotkit 1.5.0 Is Available Tray › Update to v1.5.0", Updates_Tests.Toasts[2])
+            Assert.Equal("Hotkit 1.5.0 Is Available Click here or use the tray menu to update", Updates_Tests.Toasts[2])
         } finally {
             Updates.IdleMs := saved
         }

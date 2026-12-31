@@ -45,6 +45,7 @@ for arg in A_Args {
 #Include %A_ScriptDir%\Core\App.ahk
 #Include %A_ScriptDir%\Ui\ShortcutOsd.ahk
 #Include %A_ScriptDir%\Ui\ScheduleManager.ahk
+#Include %A_ScriptDir%\Ui\UpdateWindow.ahk
 
 #Include %A_ScriptDir%\Modules\Apps.ahk
 #Include %A_ScriptDir%\Modules\QuickWindows.ahk
