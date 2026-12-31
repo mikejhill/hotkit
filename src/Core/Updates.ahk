@@ -195,7 +195,8 @@ class Updates {
         if (isNew)
             StatusLog.Info("update available: " release.version)
         ; Offered in the window: to someone who asked, or in place of an older offer.
-        if (manual || (isNew && Updates._Offering())) {
+        outdated := Updates._Offering() || (Updates._Window().IsOpen() && Updates._Window().State = "current")
+        if (manual || (isNew && outdated)) {
             Updates._notified := release.version
             Updates._ShowWindow("available", release.version)
             return
@@ -234,8 +235,13 @@ class Updates {
                     return Updates.Offer()  ; not the release the window is about
                 if (Updates._releasePage = "")
                     return Updates.Install()
+                try {
+                    (Updates.Opener != "" ? Updates.Opener : Run).Call(Updates._releasePage)
+                } catch as e {
+                    Updates._ShowWindow("installFailed", "Couldn't open " Updates._releasePage ": " e.Message)
+                    return
+                }
                 Updates._Window().Close()
-                try (Updates.Opener != "" ? Updates.Opener : Run).Call(Updates._releasePage)
         }
     }
 
@@ -269,6 +275,12 @@ class Updates {
     }
 
     static _AutoTick() {
+        if !Updates._InstallsItself() {  ; the release changed while waiting
+            if (Updates._autoTimer != "")
+                SetTimer(Updates._autoTimer, 0)
+            Updates._autoTimer := ""
+            return
+        }
         if (A_TimeIdle < Updates.IdleMs || Updates.Busy || Updates._manual || Updates._Offering())
             return
         SetTimer(Updates._autoTimer, 0)

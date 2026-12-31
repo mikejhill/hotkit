@@ -564,7 +564,50 @@ class Updates_Tests {
         Assert.Equal(calls, Updates_Tests.GitCalls.Length)
     }
 
+    static Test_AutomaticInstallSkipsAReleaseThatFailedMeanwhile() {
+        Updates.Settings := Updates.ReadSettings(Config.FromText('{ "settings": { "updates": { "apply": "auto" } } }'))
+        Updates_Tests.FakeGit()
+        saved := Updates.IdleMs
+        try {
+            Updates.IdleMs := 0x7FFFFFFF
+            Updates._autoFailed := "1.5.0"
+            Updates.Available := { version: "1.6.0", tag: "v1.6.0", url: "" }
+            Updates._StartAutoInstall()
+            Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
+            Updates.IdleMs := 0
+            Updates._AutoTick()
+            Assert.Equal(0, Updates_Tests.GitCalls.Length)
+            Assert.Equal("", Updates._autoTimer)
+        } finally {
+            Updates.IdleMs := saved
+        }
+    }
+
+    static Test_OpenUpToDateResultFollowsANewRelease() {
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.4.2"))
+        Updates.Check(true)
+        Updates_Tests.Respond(200, Updates_Tests.Release("v1.5.0"))
+        Updates.Check()
+        Assert.Equal("checking current available", Updates_Tests.Window.Trail)
+        Assert.False(Updates_Tests.Window.Activated[3])
+    }
+
+    static Test_ReleasePageThatCannotOpenIsReported() {
+        Updates.Opener := (url) => Updates_Tests.Fail("no browser")
+        Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "https://example.test/v1.5.0" }
+        Updates_Tests.FakeGit(Map("rev-parse", { exit: 128, out: "fatal: not a git repository" }))
+        Updates.Install()
+        Updates.OnWindowAction("installFailed")
+        Assert.True(Updates_Tests.Window.Open)
+        Assert.Contains(Updates_Tests.Window.Last.text, "Couldn't open https://example.test/v1.5.0: no browser")
+    }
+
+    static Fail(message) {
+        throw Error(message)
+    }
+
     static Test_AutomaticInstallWaitsForAManualCheck() {
+        Updates.Settings := Updates.ReadSettings(Config.FromText('{ "settings": { "updates": { "apply": "auto" } } }'))
         Updates_Tests.FakeGit()
         Updates_Tests.Defer()
         Updates.Available := { version: "1.5.0", tag: "v1.5.0", url: "" }
