@@ -14,6 +14,9 @@ class Toast {
     ;   - Automatically destroys the previous toast to avoid overlap
     ;   - Requests rounded corners via DWM (safe no-op if unsupported)
     ;   - Fades out smoothly, then destroys
+    ;   - options.onClick: fn() to call when the toast is clicked, which closes it
+    static _click := { hwnd: 0, fn: "" }
+
     static ShowToast_Destroy(gui) {
         ; Safely destroy a GUI if it exists (ignore errors)
         try {
@@ -56,6 +59,26 @@ class Toast {
 
         WinSetTransparent(gui.Opacity, hwnd)
         SetTimer(() => Toast.ShowToast_FadeStep(gui, step, interval), -interval)
+    }
+
+    ; Makes a click anywhere on the toast close it and call fn. Only the latest
+    ; toast is on screen, so one entry is enough.
+    static ShowToast_OnClick(gui, fn) {
+        static handler := ObjBindMethod(Toast, "_OnMouseDown"), installed := false
+        Toast._click := { hwnd: gui.Hwnd, gui: gui, fn: fn }
+        if !installed
+            OnMessage(0x0201, handler)  ; WM_LBUTTONDOWN
+        installed := true
+    }
+
+    static _OnMouseDown(wParam, lParam, msg, hwnd) {
+        target := Toast._click
+        if (!target.hwnd || DllCall("GetAncestor", "ptr", hwnd, "uint", 2, "ptr") != target.hwnd)  ; GA_ROOT
+            return
+        Toast._click := { hwnd: 0, fn: "" }
+        SetTimer(target.fn, -1)
+        Toast.ShowToast_Destroy(target.gui)
+        return 0
     }
 
     ; Pure: the shared width of a toast's lines: the measured width, at least
@@ -197,6 +220,9 @@ class Toast {
         newGui.BackColor := backColor
         newGui.Show("xCenter y" . Y . " NoActivate")
 
+        Toast._click := { hwnd: 0, fn: "" }
+        if (IsSet(options) && IsObject(options) && options.HasProp("onClick"))
+            Toast.ShowToast_OnClick(newGui, options.onClick)
         Toast.ShowToast_ApplyRoundedCorners(newGui.Hwnd)
         WinSetTransparent(opacity, newGui.Hwnd)
         SetTimer(() => Toast.ShowToast_FadeOut(newGui, opacity, fadeStep, fadeInterval), -fadeDelay)

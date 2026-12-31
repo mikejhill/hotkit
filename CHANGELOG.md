@@ -6,6 +6,17 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-30
+
+### Changed
+- Updating happens in one window: *Check for Updates* opens it at once, shows the result there, and offers *Install Now* or *Later*. The same window shows the install until Hotkit restarts, and explains a failure with *Try Again* and text you can copy. Before, each step was a toast that faded, and installing meant opening the tray menu a second time.
+- Clicking the toast that announces a new release opens the update window.
+- Without a git clone, a failed update offers *Open Release Page* instead of opening the browser by itself.
+
+### Fixed
+- *Check for Updates* did nothing visible while an automatic check was in progress.
+- The "Updated Hotkit" message after an update was replaced right away when a layer was restored or the config had problems.
+
 ## [3.1.0] - 2026-12-30
 
 ### Changed

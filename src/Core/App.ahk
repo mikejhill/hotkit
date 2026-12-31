@@ -13,7 +13,7 @@
 ;   --no-plugin-sync       do not regenerate the plugin include stub
 ;   --exit-after <ms>      exit automatically (used by end-to-end tests)
 class App {
-    static Version := "3.1.0"
+    static Version := "3.2.0"
     static Modules := [AppsModule, QuickWindowsModule, PlacementModule, WindowsModule, DesktopModule, DisplayModule, PowerModule]
     static Config := ""
     static ConfigPath := ""
@@ -316,20 +316,28 @@ class App {
         for fn in App._readyHooks
             try fn.Call()
         Schedules.Fire(App.Restarted ? "reload" : "startup")
-        layerNote := App.RestoredLayerNote(App._restoredLayer)
+        notes := []
+        for note in [Updates.UpdatedNote, App.RestoredLayerNote(App._restoredLayer)] {
+            if note
+                notes.Push(note)
+        }
         if (Bindings.problems.Length) {
-            ; One toast replaces another, so the layer note rides along here.
+            ; One toast replaces another, so the notes ride along here.
             lines := ["Config Problems: " Bindings.problems.Length, "Tray › Show Config Problems"]
-            if layerNote
-                lines.Push(layerNote.title ": " layerNote.body)
+            for note in notes
+                lines.Push(note.title ": " note.body)
             Toast.ShowToast({ color: "FFB000", fadeDelay: 6000 }, lines*)
             for p in Bindings.problems {
                 Debugger.Log(p, "WARN")
                 StatusLog.Warn("problem: " p)
             }
         }
-        if (layerNote && !Bindings.problems.Length)
-            Toast.ShowToast(layerNote.options, layerNote.title, layerNote.body)
+        if (notes.Length && !Bindings.problems.Length) {
+            lines := []
+            for note in notes
+                lines.Push(note.title, note.body)
+            Toast.ShowToast(notes[1].options, lines*)
+        }
         StatusLog.Info("ready, " Bindings.problems.Length " problem(s)")
     }
 

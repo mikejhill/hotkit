@@ -16,6 +16,10 @@
 ; Installing fetches the release tag and fast-forwards the checkout to it. It
 ; refuses when the checkout has uncommitted changes, is not on a branch, or has
 ; commits the release doesn't have. hotkit then restarts itself.
+;
+; What the user asked for (a check, an install) is followed from start to end
+; in the update window (Ui/UpdateWindow). Work hotkit starts on its own only
+; shows a toast.
 class Updates {
     static DefaultRepository := "mikejhill/hotkit"
     static Version := ""            ; running version (set by App)
@@ -29,7 +33,15 @@ class Updates {
     static Fetcher := ""            ; tests: (url, done) => done(status, text, error)
     static GitRunner := ""          ; tests: (args) => { exit, out }
     static Toaster := ""            ; tests: (options, lines*) => ...
+    static Window := ""             ; tests: stands in for UpdateWindow
+    static Opener := ""             ; tests: (url) => ...
+    static UpdatedNote := ""        ; { options, title, body } after an update, shown by App
     static _checking := false
+    static _manual := false         ; the user is waiting for the check in progress
+    static _auto := false           ; nobody is waiting for the install in progress
+    static _installed := ""         ; version installed on disk, waiting for the restart
+    static _failed := ""            ; version the failure in the window is about
+    static _releasePage := ""       ; what the window's Open Release Page opens
     static _notified := ""
     static _autoFailed := ""
     static _autoTimer := ""
@@ -119,7 +131,7 @@ class Updates {
         from := EnvGet("HOTKIT_UPDATED_FROM")
         if (from != "") {
             EnvSet("HOTKIT_UPDATED_FROM")
-            Updates._Toast({ fadeDelay: 5000 }, "Updated Hotkit to " Updates.Version, "From " from)
+            Updates.UpdatedNote := { options: { fadeDelay: 6000 }, title: "Updated Hotkit to " Updates.Version, body: "From " from }
             StatusLog.Info("updated from " from " to " Updates.Version)
         }
         if (Updates.Settings.check) {
@@ -128,19 +140,34 @@ class Updates {
         }
     }
 
-    ; Asks GitHub for the latest release. manual: report the result in a toast
-    ; even when there is nothing new or the check fails.
+    ; Asks GitHub for the latest release. manual: follow the check in the update
+    ; window, also when one is already in progress, and report any result.
     static Check(manual := false) {
+        if (Updates._installed != "") {
+            if (manual)
+                Updates._ShowWindow("installed", Updates._installed, true)
+            return  ; the restarted Hotkit checks again
+        }
+        if (manual) {
+            if (Updates.Busy)
+                return Updates._ShowWindow("installing", Updates.Available.version, true)
+            Updates._manual := true
+            Updates._ShowWindow("checking", , true)
+        }
         if (Updates._checking || Updates.Busy)
             return
         Updates._checking := true
         url := "https://api.github.com/repos/" Updates.Settings.repository "/releases/latest"
         fetch := Updates.Fetcher != "" ? Updates.Fetcher : ObjBindMethod(Updates, "HttpGet")
-        fetch.Call(url, (status, text, error) => Updates._OnChecked(status, text, error, manual))
+        fetch.Call(url, (status, text, error) => Updates._OnChecked(status, text, error))
     }
 
-    static _OnChecked(status, text, error, manual) {
+    static _OnChecked(status, text, error) {
         Updates._checking := false
+        manual := Updates._manual
+        Updates._manual := false
+        if (Updates.Busy)
+            return  ; an install started meanwhile
         release := ""
         if (error = "" && status != 200)
             error := status = 404 ? "No releases found for " Updates.Settings.repository "." : "GitHub answered " status "."
@@ -154,29 +181,82 @@ class Updates {
         if (error != "") {
             StatusLog.Warn("update check failed: " error)
             if (manual)
-                Updates._Toast({ color: "FF6060", fadeDelay: 5000 }, "Couldn't Check for Updates:", error)
+                Updates._ShowWindow("checkFailed", error)
             return
         }
         if (release = "" || Updates.Compare(release.version, Updates.Version) <= 0) {
             Updates._SetAvailable("")
-            if (manual)
-                Updates._Toast({ fadeDelay: 3000 }, "Hotkit Is Up to Date", "Version " Updates.Version)
+            if (manual || Updates._Offering())  ; an open offer is out of date
+                Updates._ShowWindow("current")
             return
         }
         isNew := Updates.Available = "" || Updates.Available.version != release.version
         Updates._SetAvailable(release)
         if (isNew)
             StatusLog.Info("update available: " release.version)
-        if (Updates.Settings.apply = "auto" && Updates._autoFailed != release.version) {
+        ; Offered in the window: to someone who asked, or in place of an older offer.
+        outdated := Updates._Offering() || (Updates._Window().IsOpen() && Updates._Window().State = "current")
+        if (manual || (isNew && outdated)) {
+            Updates._notified := release.version
+            Updates._ShowWindow("available", release.version)
+            return
+        }
+        if Updates._InstallsItself() {
             Updates._StartAutoInstall()
             return
         }
-        if (manual || Updates._notified != release.version) {
+        if (Updates._notified != release.version) {
             Updates._notified := release.version
-            Updates._Toast({ fadeDelay: 6000 }, "Hotkit " release.version " Is Available",
-                "Tray › Update to v" release.version)
+            Updates._Toast({ fadeDelay: 10000, onClick: () => Updates.Offer() }, "Hotkit " release.version " Is Available",
+                "Click here or use the tray menu to update")
         }
     }
+
+    ; Opens the update window on the available release. A toast can appear under
+    ; the pointer, so clicking it only offers the update.
+    static Offer() {
+        if (Updates.Available = "" || Updates.Busy || Updates._installed != "")
+            return Updates.Check(true)
+        Updates._ShowWindow("available", Updates.Available.version, true)
+    }
+
+    ; The update window's main button.
+    static OnWindowAction(state) {
+        switch state {
+            case "checkFailed":
+                Updates.Check(true)
+            case "available":
+                Updates.Install()
+            case "installed":
+                if (Updates.OnRestart != "")
+                    Updates.OnRestart.Call()
+            case "installFailed":
+                if (Updates.Available = "" || Updates.Available.version != Updates._failed)
+                    return Updates.Offer()  ; not the release the window is about
+                if (Updates._releasePage = "")
+                    return Updates.Install()
+                try {
+                    (Updates.Opener != "" ? Updates.Opener : Run).Call(Updates._releasePage)
+                } catch as e {
+                    Updates._ShowWindow("installFailed", "Couldn't open " Updates._releasePage ": " e.Message)
+                    return
+                }
+                Updates._Window().Close()
+        }
+    }
+
+    ; Closing the window lets a check go on in the background: it then only
+    ; reports a new release, in a toast. Later in auto mode means once idle.
+    static OnWindowClosed(state) {
+        if (state = "checking")
+            Updates._manual := false
+        if (state = "available" && Updates._InstallsItself())
+            Updates._StartAutoInstall()
+    }
+
+    ; Whether auto mode installs the available release by itself.
+    static _InstallsItself() => Updates.Available != "" && Updates.Settings.apply = "auto"
+        && Updates._autoFailed != Updates.Available.version
 
     static _SetAvailable(release) {
         Updates.Available := release
@@ -195,7 +275,13 @@ class Updates {
     }
 
     static _AutoTick() {
-        if (A_TimeIdle < Updates.IdleMs || Updates.Busy)
+        if !Updates._InstallsItself() {  ; the release changed while waiting
+            if (Updates._autoTimer != "")
+                SetTimer(Updates._autoTimer, 0)
+            Updates._autoTimer := ""
+            return
+        }
+        if (A_TimeIdle < Updates.IdleMs || Updates.Busy || Updates._manual || Updates._Offering())
             return
         SetTimer(Updates._autoTimer, 0)
         Updates._autoTimer := ""
@@ -211,27 +297,41 @@ class Updates {
             Updates.OnRestart.Call()
     }
 
-    ; The tray item and app.update: installs the available release, or checks
-    ; for one when none is known yet.
+    ; The tray item, app.update, and Install Now: installs the available
+    ; release, or checks for one when none is known yet.
     static Install(auto := false) {
+        if (Updates._installed != "") {
+            if (!auto && Updates.OnRestart != "")
+                Updates.OnRestart.Call()
+            return
+        }
         release := Updates.Available
         if (release = "") {
             if (!auto)
                 Updates.Check(true)
             return
         }
+        if (!auto) {
+            Updates._auto := false  ; also takes over an automatic install in progress
+            Updates._ShowWindow("installing", release.version, true)
+        }
         if (Updates.Busy)
             return
         Updates.Busy := true
+        Updates._auto := auto
         Updates._RefreshMenu()
         StatusLog.Info("updating to " release.version)
         result := Updates.Apply(release)
         Updates.Busy := false
         if (result.ok) {
+            Updates._installed := release.version
             StatusLog.Info("updated to " release.version ", restarting")
             EnvSet("HOTKIT_UPDATED_FROM", Updates.Version)
-            if (auto)
+            if (Updates._auto) {
+                if Updates._Following()
+                    Updates._ShowWindow("installed", release.version)
                 Updates._RestartWhenIdle()  ; input may have resumed during the download
+            }
             else if (Updates.OnRestart != "")
                 Updates.OnRestart.Call()
             return
@@ -240,9 +340,13 @@ class Updates {
         StatusLog.Warn("update to " release.version " failed: " result.message)
         if (auto)
             Updates._autoFailed := release.version
-        Updates._Toast({ color: "FF6060", fadeDelay: 8000 }, "Couldn't Update to v" release.version ":", result.message)
-        if (!auto && result.notGit && release.url != "")
-            try Run(release.url)
+        if (Updates._auto && !Updates._Following()) {
+            Updates._Toast({ color: "FF6060", fadeDelay: 8000 }, "Couldn't Update to v" release.version ":", result.message)
+            return
+        }
+        Updates._failed := release.version
+        Updates._releasePage := result.notGit ? release.url : ""
+        Updates._ShowWindow("installFailed", result.message)
     }
 
     ; Fast-forwards the checkout to the release tag. Returns { ok, message,
@@ -420,6 +524,21 @@ class Updates {
         if (Updates.Toaster != "")
             return Updates.Toaster.Call(options, lines*)
         Toast.ShowToast(options, lines*)
+    }
+
+    static _Window() => Updates.Window != "" ? Updates.Window : UpdateWindow
+
+    ; Whether the window is open and waiting for Install Now or Later.
+    static _Offering() => Updates._Window().IsOpen() && Updates._Window().State = "available"
+
+    ; Whether the window is open on the install in progress.
+    static _Following() => Updates._Window().IsOpen() && Updates._Window().State = "installing"
+
+    static _ShowWindow(state, detail := "", activate := false) {
+        if (state != "checking")
+            Updates._manual := false  ; the window no longer waits for a check
+        view := UpdateWindow.View(state, Updates.Version, detail, state = "installFailed" && Updates._releasePage != "")
+        Updates._Window().Show(state, view, activate)
     }
 
     static _ComMessage(e) => Trim(RegExReplace(e.Message, "^\(0x[0-9A-Fa-f]+\)\s*"), " `t`r`n")

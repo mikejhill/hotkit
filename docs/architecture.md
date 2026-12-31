@@ -11,6 +11,7 @@ src/Main.ahk
   ├─ Core/Updates      GitHub release checks, fast-forward install
   ├─ Core/App          startup, CLI flags, restart, config watch
   ├─ Ui/ShortcutOsd    searchable shortcut overlay
+  ├─ Ui/UpdateWindow   follows a check and install from start to end
   ├─ Modules/*         register actions (Apps, QuickWindows, Placement, Windows, Desktop, Display)
   ├─ Lib/*             reusable classes with no knowledge of config
   └─ #Include *i local\plugins.generated.ahk
